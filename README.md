@@ -246,9 +246,9 @@ window to get the filters back.
 1. Press the up and down arrows to move through the list.
 2. Press `Enter` on a finding, then the down arrow to read why it matters and how to fix
    it.
-3. Press `Esc` twice to get to the left side.
-4. Move down to a filter, such as **critical**, and press `Enter`. The list now shows only
-   those.
+3. Press `Esc` twice to get to the tabs on the left. The up and down arrows open each one.
+4. Go back to **Findings** and press `Tab` to get to its filters. Move to one, such as
+   **critical**, and press `Enter`. The list now shows only those.
 5. To undo a filter, press `Esc`, move to **all**, and press `Enter`.
 
 ### Tabs
@@ -270,13 +270,13 @@ something to show.
 
 | Key | What it does |
 |---|---|
-| Up, down | Move one line. In details with links to other results, go to the next link |
+| Up, down | Move one line. On the tabs, open the next or previous one. In details with links to other results, go to the next link |
 | `Page Up`, `Page Down` | Move one page |
 | `Home`, `End` | Go to the top or bottom |
 | Left, right | Scroll long lines sideways in the details |
 | `Enter` | Open what's selected, follow a link, or apply a filter |
 | `Esc` | Go back, or clear a search |
-| `Tab`, `Shift+Tab` | Go to the next or previous part of the screen |
+| `Tab`, `Shift+Tab` | Go to the next or previous part of the screen: the tabs, the filters, the list, and the details |
 | `[`, `]` | Go to the previous or next tab |
 | `/` | Search the list. Press `Enter` to keep the search, or `Esc` to clear it |
 | `a` | On Findings, switch between what needs attention and everything checked. On Software, switch between everything and what's affected |

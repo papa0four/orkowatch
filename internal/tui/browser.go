@@ -94,11 +94,14 @@ evidence, past its first %d lines, and a text, as a vulnerability's description
 or workaround, past its first %d. A text that holds what a search is kept for
 is already shown whole.`, foldKey, linesPreview, textPreview)
 
-// focus is which pane the keyboard is driving.
+// focus is what the keyboard is driving, in the order tab goes through it. The
+// left pane is two of them: its sources, where the cursor is always on the
+// open one, and the open source's filters.
 type focus uint8
 
 const (
-	focusFilters focus = iota
+	focusSources focus = iota
+	focusFilters
 	focusList
 	focusDetail
 	focusCount
@@ -161,6 +164,9 @@ type (
 		height int
 		focus  focus
 
+		// filterCursor is the left pane's row: a source, or past them a
+		// filter option. It is kept while the keyboard is elsewhere, for
+		// esc to come back to.
 		filterCursor int
 		sideTop      int
 
@@ -299,9 +305,11 @@ func (b browser) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		b.query = ""
 		b.refilter()
 		return b, nil
-	case key == "esc" && b.escToFilters():
-		// The cursor is where it was left, on the filter last applied.
-		b.focus = focusFilters
+	case key == "esc" && b.escToLeftPane():
+		b.focus = focusSources
+		if b.filterCursor >= len(b.tabs) {
+			b.focus = focusFilters
+		}
 		b.keepCursorVisible()
 		return b, nil
 	case key == backKey:
@@ -345,10 +353,15 @@ func (b browser) clearsSearch() bool {
 	return b.query != "" && b.focus != focusDetail
 }
 
-// escToFilters reports whether esc takes the keyboard from the list back to
+// inLeftPane reports whether the keyboard is on the sources or the filters.
+func (b browser) inLeftPane() bool {
+	return b.focus == focusSources || b.focus == focusFilters
+}
+
+// escToLeftPane reports whether esc takes the keyboard from the list back to
 // the left pane: no search is kept for esc to clear first, and the left pane
 // is shown.
-func (b browser) escToFilters() bool {
+func (b browser) escToLeftPane() bool {
 	return b.focus == focusList && !b.clearsSearch() && b.sidebarShown()
 }
 
@@ -423,13 +436,22 @@ func (b browser) onTextKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return b, scroll(&b.text, msg)
 }
 
-// cycleFocus moves the keyboard step panes on, passing over the filter pane
-// while the window is too narrow to show it.
+// cycleFocus moves the keyboard step stops on, passing over the left pane
+// while the window is too narrow to show it and over the filters of a source
+// that has none. It comes to the filters on the option last under the cursor,
+// or else on the one chosen in the first of them.
 func (b *browser) cycleFocus(step focus) {
 	b.focus = (b.focus + step) % focusCount
-	if b.focus == focusFilters && !b.sidebarShown() {
+	for (b.inLeftPane() && !b.sidebarShown()) || (b.focus == focusFilters && len(b.filterGroups()) == 0) {
 		b.focus = (b.focus + step) % focusCount
 	}
+	switch {
+	case b.focus == focusSources:
+		b.filterCursor = b.active
+	case b.focus == focusFilters && b.filterCursor < len(b.tabs):
+		b.filterCursor = len(b.tabs) + b.filterGroups()[0].chosen
+	}
+	b.keepCursorVisible()
 }
 
 // filterGroups are the filters of the active tab, as the left pane walks
@@ -438,12 +460,11 @@ func (b browser) filterGroups() []*filterGroup {
 	return b.activePane().groups
 }
 
-// onFilterKey moves through the left pane as one column: the sources, then
-// the options of each of the active tab's filters. Enter or space opens the
-// source or sets the filter under the cursor and hands the keyboard to what
-// it shows; esc or shift+tab comes back.
-func (b *browser) onFilterKey(key string) {
-	sources := len(b.tabs)
+// onSidebarKey moves through the left pane's sources, opening each the cursor
+// comes to, or through the options of the active tab's filters, whichever has
+// the keyboard. Enter or space sets the filter under the cursor, and hands the
+// keyboard to what the source shows; esc or shift+tab comes back.
+func (b *browser) onSidebarKey(key string) {
 	page := max(b.bodyHeight()-1, 1)
 	switch key {
 	case "up":
@@ -465,9 +486,8 @@ func (b *browser) onFilterKey(key string) {
 		}
 	case "enter", "space":
 		b.focus = focusList
-		option := b.filterCursor - sources
+		option := b.filterCursor - len(b.tabs)
 		if option < 0 {
-			b.selectTab(b.filterCursor)
 			return
 		}
 		for _, g := range b.filterGroups() {
@@ -481,24 +501,40 @@ func (b *browser) onFilterKey(key string) {
 	}
 }
 
-// moveSidebar moves the left pane's cursor by options, stopping at the first
-// source and the last option. The cursor stops on no heading and no line of
-// the summary, so a step of one goes to an option only when stepReaches says
-// it does; otherwise, and with no option left to go to, the pane scrolls by a
-// line instead, and every line comes into view on the way. A longer move goes
-// where it is sent.
-func (b *browser) moveSidebar(by int) {
-	last := len(b.tabs) - 1
+// sidebarRows are the first and the last of the left pane's rows the cursor
+// moves through: the filter options while they have the keyboard, and the
+// sources otherwise.
+func (b browser) sidebarRows() (first, last int) {
+	last = len(b.tabs) - 1
+	if b.focus != focusFilters {
+		return first, last
+	}
+	first = len(b.tabs)
 	for _, g := range b.filterGroups() {
 		last += len(g.options)
 	}
+	return first, last
+}
+
+// moveSidebar moves the left pane's cursor by rows, among the sources or among
+// the filter options, and opens the source it comes to. The cursor stops on no
+// heading and no line of the summary, so a step of one goes to a row only when
+// stepReaches says it does; otherwise, and with no row left to go to, the pane
+// scrolls by a line instead, and every line comes into view on the way. A
+// longer move goes where it is sent.
+func (b *browser) moveSidebar(by int) {
+	firstRow, lastRow := b.sidebarRows()
 	lines, from := b.sidebarLines()
-	if to := min(max(b.filterCursor+by, 0), last); to != b.filterCursor {
+	if to := min(max(b.filterCursor+by, firstRow), lastRow); to != b.filterCursor {
 		moved := *b
 		moved.filterCursor = to
 		_, line := moved.sidebarLines()
 		first, end := b.sidebarSpan(b.sideTop, len(lines))
 		if by < -1 || by > 1 || stepReaches(from, line, by, first, end) {
+			if b.focus == focusSources {
+				b.selectTab(to)
+				return
+			}
 			b.filterCursor = to
 			b.keepCursorVisible()
 			return
@@ -534,10 +570,10 @@ func (b *browser) showSelected() {
 	b.activePane().show(b.listHeight(), b.mainWidth())
 }
 
-// layout sizes the panes to the window. A focused filter pane that no longer
-// fits hands the keyboard to the list.
+// layout sizes the panes to the window. A left pane that has the keyboard and
+// no longer fits hands it to the list.
 func (b *browser) layout() {
-	if b.focus == focusFilters && !b.sidebarShown() {
+	if b.inLeftPane() && !b.sidebarShown() {
 		b.focus = focusList
 	}
 	b.keepCursorVisible()
@@ -787,15 +823,34 @@ func motion(pane viewport.Model) []hint {
 	return hints
 }
 
-// sidebarMoves reports whether the left pane has more than one option for its
+// sidebarMoves reports whether the left pane has more than one row for its
 // cursor, or more lines than it shows.
 func (b browser) sidebarMoves() bool {
-	options := len(b.tabs)
-	for _, g := range b.filterGroups() {
-		options += len(g.options)
-	}
+	first, last := b.sidebarRows()
 	lines, _ := b.sidebarLines()
-	return options > 1 || len(lines) > b.bodyHeight()
+	return last > first || len(lines) > b.bodyHeight()
+}
+
+// sourceHints are the hints of the keys that move from the sources: to another
+// source, into the open one, and to its filters where it has any, which named
+// reports. The filters are named before the keys that act from any pane, so a
+// narrow window keeps the way to them.
+func (b browser) sourceHints() (hints []hint, named bool) {
+	switch {
+	case len(b.tabs) > 1:
+		hints = append(hints, keyHint("source", "up/down"))
+	case b.sidebarMoves():
+		hints = append(hints, keyHint("move", "up/down"))
+	}
+	if b.activePane().listless() {
+		hints = append(hints, keyHint("detail", "enter"))
+	} else {
+		hints = append(hints, keyHint("list", "enter"))
+	}
+	if len(b.filterGroups()) == 0 {
+		return hints, false
+	}
+	return append(hints, keyHint("filters", "tab")), true
 }
 
 // help lists the key bindings that do something in the focused pane as it
@@ -804,7 +859,7 @@ func (b browser) sidebarMoves() bool {
 func (b browser) help() []hint {
 	quit := keyHint("quit", "q")
 	report := keyHint("full report", "t")
-	pane := keyHint("switch pane", "tab")
+	pane := []hint{keyHint("switch pane", "tab")}
 	var tabs []hint
 	if len(b.tabs) > 1 {
 		tabs = []hint{keyHint("prev/next source", "[ ]")}
@@ -841,14 +896,14 @@ func (b browser) help() []hint {
 		out = append(out, report)
 		out = append(out, refresh...)
 		out = append(out, tabs...)
-		out = append(out, pane)
+		out = append(out, pane...)
 		out = append(out, search...)
 		return append(out, quit)
 	}
 
 	// From the list, esc goes back to the left pane once no search is kept.
 	var left []hint
-	if b.escToFilters() {
+	if b.escToLeftPane() {
 		left = []hint{keyHint("left pane", "esc")}
 	}
 	// In a detail that shows every line, up and down still move between its
@@ -874,10 +929,14 @@ func (b browser) help() []hint {
 		return append(motion(b.text), keyHint("back", "t", "or", "esc"), quit)
 	case b.searching:
 		return []hint{label("type to search"), keyHint("keep", "enter"), keyHint("clear", "esc")}
-	case b.focus == focusFilters && len(pn.groups) > 0:
-		return common(append(sidebar, keyHint("open or apply", "enter")))
+	case b.focus == focusSources:
+		sources, named := b.sourceHints()
+		if named {
+			pane = nil
+		}
+		return common(sources)
 	case b.focus == focusFilters:
-		return common(append(sidebar, keyHint("open source", "enter")))
+		return common(append(sidebar, keyHint("apply", "enter")))
 	case pn.listless():
 		return slices.Concat(detail, back, toggles, tabs, []hint{report}, refresh, []hint{quit})
 	case b.focus == focusDetail:
@@ -1002,7 +1061,7 @@ func (b browser) sidebarLines() (lines []string, cursorLine int) {
 	for _, t := range b.tabs {
 		keyWidth = max(keyWidth, len(t.letter))
 	}
-	lines = append(lines, b.paneTitle(fmt.Sprintf("  %-*s%s%s", keyWidth, keyHeading, sourceGap, sourceHeading), focusFilters))
+	lines = append(lines, b.paneTitle(fmt.Sprintf("  %-*s%s%s", keyWidth, keyHeading, sourceGap, sourceHeading), focusSources))
 	for i, t := range b.tabs {
 		option(i, fmt.Sprintf("%-*s%s%s", keyWidth, t.letter, sourceGap, t.name), tone.Plain, b.active == i)
 	}
@@ -1041,7 +1100,7 @@ func (b browser) optionLine(index int, label string, t tone.Tone, selected bool)
 		style = b.tabs[index].nameStyle(style)
 	}
 	line := fmt.Sprintf("%-*s", filterWidth-1, lead+label)
-	if b.focus == focusFilters && b.filterCursor == index {
+	if b.inLeftPane() && b.filterCursor == index {
 		return styleSelected.Render(line)
 	}
 	if t == tone.Plain {

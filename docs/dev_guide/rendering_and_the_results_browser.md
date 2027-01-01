@@ -223,9 +223,10 @@ the keyboard.
 | Key | Does |
 |---|---|
 | A tab's letter, a digit, `[`, `]` | Opens that source, the source of that number, the one before, or the next |
-| `tab`, `shift+tab` | Moves the keyboard to the next pane or the one before |
-| `enter` | In the left pane, opens the source and goes into it, or applies the filter and goes to the list; in the list, goes to the detail; in the detail, follows the reference under the cursor |
-| `esc` | In the list or left pane, clears a kept search; in the list with none, goes to the left pane where it is shown; in the detail, goes to the list |
+| `tab`, `shift+tab` | Moves the keyboard to the next of the sources, the filters, the list, and the detail, or the one before, passing over the filters of a source that has none |
+| Up, down, `pgup`, `pgdown`, `home`, `end` | Move through what has the keyboard; on the sources, the one the cursor comes to is opened |
+| `enter` | On the sources, goes into the open one; on the filters, applies one and goes to the list; in the list, goes to the detail; in the detail, follows the reference under the cursor |
+| `esc` | In the list or left pane, clears a kept search; in the list with none, goes to the left pane where it is shown, to the row its cursor was left on; in the detail, goes to the list |
 | `/` | Searches the active tab, where it has a list |
 | `backspace` | Goes back to where the last reference was followed from |
 | `x` | Shows whole every field of the record that is shown in part, or the part again |
@@ -236,14 +237,21 @@ the keyboard.
 
 `help` lists what the footer offers: keys that do something where the keyboard is, as
 the pane stands. `motion` offers scroll and pan only where the text is larger than its
-pane, a list offers move only where it has more than one record, and the left pane where
-it has more than one option or more lines than it shows. `helpView` drops, in a window
+pane, a list offers move only where it has more than one record, and the filters where
+they have more than one option or the left pane more lines than it shows. The sources
+name the way to the filters first, so a narrow window keeps it. `helpView` drops, in a window
 too narrow for all, those before the last from the end backward, so quit stays in any
 window it fits. `TestFooterOffersOnlyKeysThatAct` holds the footer to this by pressing
 each key it offers, with content larger and smaller than its pane. The footer does not
 name every key that acts: `home`, `end`, `space`, `shift+tab`, the letters and digits of
 the sources, `ctrl+c`, the page keys in the left pane, and, on a tab shown whole, `tab`
 and `esc` are left out.
+
+The left pane is two stops of the keyboard, `focusSources` and `focusFilters`, over one
+cursor, `filterCursor`. On the sources the cursor is always on the open one, since a
+source opens and draws in about a millisecond however many records it holds. The filters
+need a stop of their own because they belong to the open source: a cursor that opened
+each source on its way down could reach the filters of the last one alone.
 
 Up and down move the detail's cursor to the next reference where a step reaches it and
 scroll otherwise, so the text between references comes into view. The cursor is always

@@ -88,6 +88,13 @@ func keep(b browser, query string) browser {
 	return pressCode(b, tea.KeyEnter)
 }
 
+// onFilters is b with the keyboard come to its filters, as by tab.
+func onFilters(b browser) browser {
+	b.focus = focusSources
+	b.cycleFocus(1)
+	return b
+}
+
 func sized(b browser, width, height int) browser {
 	b.width, b.height = width, height
 	b.layout()
@@ -119,10 +126,9 @@ func TestSidebarPersistsOnEverySource(t *testing.T) {
 // A left pane taller than the window scrolls with the cursor, and the keys
 // that open a source still work while it has the keyboard.
 func TestSidebarScrollsAndKeepsHotKeys(t *testing.T) {
-	b := sized(newBrowser(sidebarReport(20)), 100, 14)
-	b.focus = focusFilters
+	b := onFilters(sized(newBrowser(sidebarReport(20)), 100, 14))
 	for range 18 {
-		b.onFilterKey("down")
+		b.onSidebarKey("down")
 	}
 	if b.sideTop == 0 {
 		t.Fatalf("the pane did not scroll to keep the cursor at row %d in view", b.filterCursor)
@@ -141,10 +147,11 @@ func TestSidebarScrollsAndKeepsHotKeys(t *testing.T) {
 	}
 }
 
-// One press of enter or space on a source in the left pane opens it and takes
-// the keyboard into it, whether it was open already, lists records, is shown
-// whole, or has only a note, and down then moves what it shows.
-func TestSidebarEnterOpensSource(t *testing.T) {
+// Each key that moves the cursor among the sources opens the one it comes to
+// and leaves the keyboard on the sources; one press of enter or space then goes
+// into it, whether it lists records, is shown whole, or has only a note, and
+// down moves what it shows.
+func TestSourcesOpenUnderTheCursor(t *testing.T) {
 	const window = 20
 	long := make([]string, 2*window)
 	for i := range long {
@@ -153,57 +160,178 @@ func TestSidebarEnterOpensSource(t *testing.T) {
 	r := sidebarReport(3)
 	r.Tabs[1] = Tab{ID: TabSystem, Name: "System", Records: []Record{{Title: "host", Fields: []SummaryLine{{Label: "facts", Lines: long}}}}}
 	r.Tabs[2].Note = strings.Join(long, "\n")
+	last := len(r.Tabs) - 1
 	moved := func(b browser) int { return b.activePane().cursor + b.activePane().detail.YOffset() }
-	for key, code := range map[string]rune{"enter": tea.KeyEnter, "space": tea.KeySpace} {
-		for source, tab := range r.Tabs {
+	for _, step := range []struct {
+		name string
+		keys []rune
+		want int
+	}{
+		{"none", nil, 0},
+		{"down", []rune{tea.KeyDown}, 1},
+		{"down twice", []rune{tea.KeyDown, tea.KeyDown}, last},
+		{"down and up", []rune{tea.KeyDown, tea.KeyUp}, 0},
+		{"end", []rune{tea.KeyEnd}, last},
+		{"end and home", []rune{tea.KeyEnd, tea.KeyHome}, 0},
+		{"pgdown", []rune{tea.KeyPgDown}, last},
+		{"pgdown and pgup", []rune{tea.KeyPgDown, tea.KeyPgUp}, 0},
+	} {
+		for enter, code := range map[string]rune{"enter": tea.KeyEnter, "space": tea.KeySpace} {
 			b := pressCode(sized(newBrowser(r), 100, window), tea.KeyEscape)
-			for range source {
-				b = pressCode(b, tea.KeyDown)
+			for _, key := range step.keys {
+				b = pressCode(b, key)
 			}
-			if b.focus != focusFilters || b.active != 0 {
-				t.Fatalf("down to %s left pane %d on tab %d, want the left pane on the source open before", tab.Name, b.focus, b.active)
+			if b.active != step.want || b.filterCursor != step.want || b.focus != focusSources {
+				t.Errorf("%s opened tab %d with the cursor on row %d and the keyboard on %d, want tab %d and the sources", step.name, b.active, b.filterCursor, b.focus, step.want)
 			}
-			b = pressCode(b, code)
-			if b.active != source || b.focus != focusList {
-				t.Errorf("%s on %s opened tab %d with the keyboard on pane %d", key, tab.Name, b.active, b.focus)
+			if b = pressCode(b, code); b.active != step.want || b.focus != focusList {
+				t.Errorf("%s and %s is on tab %d with the keyboard on %d, want tab %d and its list", step.name, enter, b.active, b.focus, step.want)
 			}
 			if b = pressCode(b, tea.KeyDown); moved(b) != 1 {
-				t.Errorf("after %s on %s, down moved it by %d, want 1", key, tab.Name, moved(b))
+				t.Errorf("after %s and %s, down moved it by %d, want 1", step.name, enter, moved(b))
 			}
 		}
 	}
 }
 
-// The arrows pass over the other sources to the filters of the one open, and
-// back, and open none of them.
-func TestSidebarArrowsKeepTheOpenSource(t *testing.T) {
-	b := pressCode(sized(newBrowser(sidebarReport(3)), 100, 40), tea.KeyEscape)
-	for _, key := range []string{"down", "up"} {
-		sidebarWalk(t, &b, key, func() {
+// The keys that move among the filters stay on them and open no other source.
+func TestFilterKeysKeepTheSource(t *testing.T) {
+	b := onFilters(sized(newBrowser(sidebarReport(3)), 100, 40))
+	first, last := b.sidebarRows()
+	for _, step := range []struct {
+		key  string
+		want int
+	}{{"down", last}, {"up", first}, {"end", last}, {"home", first}, {"pgdown", last}, {"pgup", first}} {
+		sidebarWalk(t, &b, step.key, func() {
 			if b.active != 0 || b.focus != focusFilters {
-				t.Fatalf("%s to row %d left pane %d on tab %d", key, b.filterCursor, b.focus, b.active)
+				t.Fatalf("%s to row %d left the keyboard on %d of tab %d", step.key, b.filterCursor, b.focus, b.active)
 			}
 		})
-		if want := map[string]int{"down": lastStop(b), "up": 0}[key]; b.filterCursor != want {
-			t.Errorf("%s came to rest on row %d, want %d", key, b.filterCursor, want)
+		if b.filterCursor != step.want {
+			t.Errorf("%s came to rest on row %d, want %d", step.key, b.filterCursor, step.want)
 		}
 	}
 }
 
-// The keys that switch sources from any pane leave the keyboard in the left
-// pane when it is there.
+// Tab goes through the sources, the filters, the list, and the detail, and
+// shift+tab back through them; both pass over the filters of a source that has
+// none, and over the left pane in a window too narrow for it.
+func TestTabOrder(t *testing.T) {
+	whole := []focus{focusList, focusDetail, focusSources, focusFilters}
+	for _, c := range []struct {
+		name  string
+		tab   string
+		width int
+		want  []focus
+	}{
+		{"filters", "f", 100, whole},
+		{"no filters", "o", 100, []focus{focusList, focusDetail, focusSources}},
+		{"narrow", "f", 40, []focus{focusList, focusDetail}},
+	} {
+		start := press(sized(newBrowser(sidebarReport(3)), c.width, 30), c.tab)
+		for name, by := range map[string]int{"tab": 1, "shift+tab": len(c.want) - 1} {
+			b := start
+			for i := range 2 * len(c.want) {
+				if want := c.want[i*by%len(c.want)]; b.focus != want {
+					t.Errorf("%s: %s pressed %d times is on %d, want %d", c.name, name, i, b.focus, want)
+				}
+				if first, last := b.sidebarRows(); b.inLeftPane() && (b.filterCursor < first || b.filterCursor > last) {
+					t.Errorf("%s: %s pressed %d times has the cursor on row %d, outside %d to %d", c.name, name, i, b.filterCursor, first, last)
+				}
+				mod := tea.KeyMod(0)
+				if name == "shift+tab" {
+					mod = tea.ModShift
+				}
+				m, _ := b.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: mod})
+				b = m.(browser)
+			}
+		}
+	}
+}
+
+// The filters are come to on the option chosen in the first of them, and come
+// back to on the option the cursor was left on; the sources on the open one.
+func TestLeftPaneKeepsItsRow(t *testing.T) {
+	b := sized(newBrowser(filteredReport()), 120, 40)
+	chosen := len(b.tabs) + b.filterGroups()[0].chosen
+	if b = onFilters(b); b.filterCursor != chosen || chosen == len(b.tabs) {
+		t.Fatalf("the filters were come to on row %d, want the chosen option's, %d, and not the first", b.filterCursor, chosen)
+	}
+	b = pressCode(b, tea.KeyDown)
+	b = pressCode(pressCode(b, tea.KeyTab), tea.KeyEscape)
+	if b.focus != focusFilters || b.filterCursor != chosen+1 {
+		t.Errorf("esc came back to row %d of %d, want the option left, %d", b.filterCursor, b.focus, chosen+1)
+	}
+	b.focus = focusList
+	if b.cycleFocus(focusCount - 1); b.focus != focusFilters || b.filterCursor != chosen+1 {
+		t.Errorf("shift+tab from the list is on row %d of %d, want the option left, %d", b.filterCursor, b.focus, chosen+1)
+	}
+	b.cycleFocus(focusCount - 1)
+	if b.focus != focusSources || b.filterCursor != b.active {
+		t.Errorf("shift+tab from the filters is on row %d of %d, want the open source", b.filterCursor, b.focus)
+	}
+	b = pressCode(pressCode(b, tea.KeyEnter), tea.KeyEscape)
+	if b.focus != focusSources || b.filterCursor != b.active {
+		t.Errorf("esc after entering a source is on row %d of %d, want that source", b.filterCursor, b.focus)
+	}
+}
+
+// Tab brings the row it comes to into view in a window too short for the whole
+// left pane, and a window narrowed until the left pane is hidden hands the
+// keyboard to the list from either part of it.
+func TestLeftPaneInASmallWindow(t *testing.T) {
+	b := tallSidebar(9)
+	lines, cursorLine := b.sidebarLines()
+	if first, end := b.sidebarSpan(b.sideTop, len(lines)); b.sideTop == 0 || cursorLine < first || cursorLine >= end {
+		t.Errorf("tab came to line %d, outside the lines %d to %d in view from %d", cursorLine, first, end-1, b.sideTop)
+	}
+	for _, at := range []focus{focusSources, focusFilters} {
+		b.focus = at
+		m, _ := b.Update(tea.WindowSizeMsg{Width: 40, Height: 20})
+		if narrowed := m.(browser); narrowed.sidebarShown() || narrowed.focus != focusList {
+			t.Errorf("narrowed with the keyboard on %d, it is on %d, want the list", at, narrowed.focus)
+		}
+	}
+}
+
+// The heading of the sources is lit while they have the keyboard, and that of
+// a filter while the filters have it, and the row under the cursor is drawn
+// reversed while either has it.
+func TestLeftPaneShowsTheKeyboard(t *testing.T) {
+	b := sized(newBrowser(filteredReport()), 120, 40)
+	for _, at := range []focus{focusSources, focusFilters, focusList} {
+		b.focus = at
+		lines, cursorLine := b.sidebarLines()
+		for heading, pane := range map[string]focus{"  key  source": focusSources, "status": focusFilters} {
+			if lit := slices.Contains(lines, styleTitle.Render(heading)); lit != (at == pane) {
+				t.Errorf("with the keyboard on %d the heading %q is lit: %t", at, heading, lit)
+			}
+		}
+		row := lines[cursorLine]
+		if reversed := row == styleSelected.Render(plain(row)); reversed != b.inLeftPane() {
+			t.Errorf("with the keyboard on %d the cursor's row is drawn reversed: %t", at, reversed)
+		}
+	}
+}
+
+// The keys that switch sources from any pane take a keyboard in the left pane
+// to the source they open.
 func TestSourceKeysKeepTheLeftPane(t *testing.T) {
 	for _, key := range []string{"]", "o", "2"} {
-		b := press(pressCode(sized(newBrowser(sidebarReport(3)), 100, 40), tea.KeyEscape), key)
-		if b.tabs[b.active].id != TabSystem || b.focus != focusFilters {
-			t.Errorf("%s opened %q with the keyboard on pane %d, want System and the left pane", key, b.tabs[b.active].id, b.focus)
+		for name, b := range map[string]browser{
+			"sources": pressCode(sized(newBrowser(sidebarReport(3)), 100, 40), tea.KeyEscape),
+			"filters": onFilters(sized(newBrowser(sidebarReport(3)), 100, 40)),
+		} {
+			if b = press(b, key); b.tabs[b.active].id != TabSystem || b.focus != focusSources || b.filterCursor != b.active {
+				t.Errorf("%s from the %s opened %q with the keyboard on row %d of %d", key, name, b.tabs[b.active].id, b.filterCursor, b.focus)
+			}
 		}
 	}
 }
 
-// A source left for another through the left pane and opened again there has
-// the search, the filter, and the selection it was left with.
-func TestSidebarSourceKeepsItsPlace(t *testing.T) {
+// A source the cursor leaves and comes back to has the search, the filter, and
+// the selection it was left with.
+func TestSourceKeepsItsPlace(t *testing.T) {
 	b := apply(sized(newBrowser(filteredReport()), 120, 40), 2)
 	b = pressCode(keep(b, "a"), tea.KeyDown)
 	p := b.activePane()
@@ -211,13 +339,12 @@ func TestSidebarSourceKeepsItsPlace(t *testing.T) {
 	if p.cursor != 1 {
 		t.Fatalf("the selection is at %d of %v, want the second", p.cursor, p.visible)
 	}
-	b.focus = focusFilters
-	b.filterCursor = 1
-	b = pressCode(b, tea.KeyEnter)
-	if b.tabs[b.active].id != TabSystem || b.query != "" {
-		t.Fatalf("enter opened %q with the search %q", b.tabs[b.active].id, b.query)
+	b.cycleFocus(focusCount - 1)
+	b.cycleFocus(focusCount - 1)
+	if b = pressCode(b, tea.KeyDown); b.tabs[b.active].id != TabSystem || b.query != "" {
+		t.Fatalf("down opened %q with the search %q", b.tabs[b.active].id, b.query)
 	}
-	b = pressCode(pressCode(pressCode(b, tea.KeyEscape), tea.KeyUp), tea.KeyEnter)
+	b = pressCode(b, tea.KeyUp)
 	if now := fmt.Sprint(b.query, p.groups[0].chosen, p.visible, p.cursor); b.active != 0 || now != was {
 		t.Errorf("back on tab %d with %s, want the first with %s", b.active, now, was)
 	}
@@ -478,17 +605,15 @@ func TestEmptyListSaysWhy(t *testing.T) {
 	}
 }
 
-// tallSidebar is a browser whose left pane has the keyboard and ends in a
-// summary of several lines, in a terminal of the given height.
+// tallSidebar is a browser whose filters have the keyboard and whose left pane
+// ends in a summary of several lines, in a terminal of the given height.
 func tallSidebar(height int) browser {
 	r := sidebarReport(3)
 	r.Summary = nil
 	for i := range 6 {
 		r.Summary = append(r.Summary, SummaryLine{Label: fmt.Sprintf("line%d", i), Value: "1"})
 	}
-	b := sized(newBrowser(r), 100, height)
-	b.focus = focusFilters
-	return b
+	return onFilters(sized(newBrowser(r), 100, height))
 }
 
 // sidebarHeights are terminal heights from a body of one row to the tallest
@@ -509,15 +634,6 @@ func sidebarHeights(t *testing.T) []int {
 	}
 }
 
-// lastStop is the left pane's last cursor position: its last filter option.
-func lastStop(b browser) int {
-	last := len(b.tabs) - 1
-	for _, g := range b.filterGroups() {
-		last += len(g.options)
-	}
-	return last
-}
-
 // sidebarWalk presses key in the left pane until the pane no longer changes,
 // calling each with the browser before the first press and after every one.
 func sidebarWalk(t *testing.T, b *browser, key string, each func()) {
@@ -526,7 +642,7 @@ func sidebarWalk(t *testing.T, b *browser, key string, each func()) {
 	each()
 	for range 2 * len(lines) {
 		before, cursor, top := b.filterView(), b.filterCursor, b.sideTop
-		b.onFilterKey(key)
+		b.onSidebarKey(key)
 		if b.filterView() == before && b.filterCursor == cursor && b.sideTop == top {
 			return
 		}
@@ -618,8 +734,8 @@ func TestSidebarShowsEveryLine(t *testing.T) {
 		if f.top != 0 || f.rows[0] != plain(lines[0]) {
 			t.Errorf("body %d: up came to rest at top %d without the pane's first line:\n%s", body, f.top, f)
 		}
-		if body > sidebarMarkers && f.rows[body-1] != sidebarBelow {
-			t.Errorf("body %d: no more below at the top of a pane of %d lines:\n%s", body, len(lines), f)
+		if _, at := b.sidebarLines(); body > sidebarMarkers && f.rows[body-1] != sidebarBelow && f.rows[body-1] != plain(lines[at]) {
+			t.Errorf("body %d: neither more below nor the cursor's line at the top of a pane of %d lines:\n%s", body, len(lines), f)
 		}
 		for i, was := range seen {
 			if !was {
@@ -635,13 +751,14 @@ func TestSidebarShowsEveryLine(t *testing.T) {
 func TestSidebarPageAndEndKeysScroll(t *testing.T) {
 	b := tallSidebar(9)
 	page := b.bodyHeight() - 1
-	b.onFilterKey("pgdown")
-	if b.filterCursor != page {
-		t.Fatalf("pgdown moved the cursor to %d in a body of %d rows", b.filterCursor, page+1)
+	first, _ := b.sidebarRows()
+	b.onSidebarKey("pgdown")
+	if b.filterCursor != first+page {
+		t.Fatalf("pgdown moved the cursor from %d to %d in a body of %d rows", first, b.filterCursor, page+1)
 	}
-	b.onFilterKey("end")
+	b.onSidebarKey("end")
 	last := b.filterCursor
-	b.onFilterKey("pgup")
+	b.onSidebarKey("pgup")
 	if b.filterCursor != last-page {
 		t.Fatalf("pgup moved the cursor from %d to %d in a body of %d rows", last, b.filterCursor, page+1)
 	}
@@ -654,21 +771,21 @@ func TestSidebarPageAndEndKeysScroll(t *testing.T) {
 			t.Errorf("%s came to rest without the pane's last line:\n%s", keys[0], plain(strings.Join(window, "\n")))
 		}
 		sidebarWalk(t, &b, keys[1], func() {})
-		if window, top := b.sidebarWindow(); top != 0 || window[0] != lines[0] || b.filterCursor != 0 {
+		if window, top := b.sidebarWindow(); top != 0 || window[0] != lines[0] || b.filterCursor != first {
 			t.Errorf("%s came to rest at top %d, cursor %d:\n%s", keys[1], top, b.filterCursor, plain(strings.Join(window, "\n")))
 		}
 	}
 }
 
-// The cursor stops on the sources and the filter options alone however far
-// the pane scrolls, and enter on a cursor the pane has scrolled past applies
+// The cursor of the filters stops on their options alone however far the pane
+// scrolls, and enter on a cursor the pane has scrolled past applies
 // the option the pane's first row shows.
 func TestSidebarCursorStaysOnOptions(t *testing.T) {
 	b := tallSidebar(9)
-	last := lastStop(b)
+	first, last := b.sidebarRows()
 	sidebarWalk(t, &b, "down", func() {
-		if b.filterCursor < 0 || b.filterCursor > last {
-			t.Fatalf("the cursor is at %d, outside the %d sources and options", b.filterCursor, last+1)
+		if b.filterCursor < first || b.filterCursor > last {
+			t.Fatalf("the cursor is at %d, outside the options %d to %d", b.filterCursor, first, last)
 		}
 	})
 	lines, cursorLine := b.sidebarLines()
@@ -676,7 +793,7 @@ func TestSidebarCursorStaysOnOptions(t *testing.T) {
 	if b.filterCursor != last || cursorLine >= top || window[0] != lines[cursorLine] {
 		t.Fatalf("cursor %d of %d on line %d, top %d: the first row is not the last option:\n%s", b.filterCursor, last, cursorLine, top, plain(strings.Join(window, "\n")))
 	}
-	b.onFilterKey("enter")
+	b.onSidebarKey("enter")
 	check := b.activePane().groups[1]
 	if check.chosen != len(check.options)-1 || b.focus != focusList {
 		t.Fatalf("enter chose option %d of %d with focus %v", check.chosen, len(check.options), b.focus)
@@ -703,10 +820,10 @@ func TestSidebarStepMovesToTheNextLine(t *testing.T) {
 func stepsToTheNextLine(t *testing.T, b browser, key string, by int) {
 	t.Helper()
 	lines, _ := b.sidebarLines()
-	last := lastStop(b)
+	firstRow, lastRow := b.sidebarRows()
 	for range 2 * len(lines) {
 		was := b.filterCursor
-		if was+by < 0 || was+by > last {
+		if was+by < firstRow || was+by > lastRow {
 			return
 		}
 		_, from := b.sidebarLines()
@@ -718,7 +835,7 @@ func stepsToTheNextLine(t *testing.T, b browser, key string, by int) {
 		if near != stepReaches(from, to, by, first, end) {
 			t.Fatalf("body %d: stepReaches(%d, %d, %d, %d, %d) is %t", b.bodyHeight(), from, to, by, first, end, !near)
 		}
-		b.onFilterKey(key)
+		b.onSidebarKey(key)
 		if near != (b.filterCursor == was+by) {
 			t.Fatalf("body %d: %s from line %d to the option on line %d, with lines %d to %d in view, left the cursor at %d of %d", b.bodyHeight(), key, from, to, first, end-1, b.filterCursor, was)
 		}

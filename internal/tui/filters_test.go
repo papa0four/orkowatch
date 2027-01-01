@@ -45,7 +45,7 @@ func visibleTitles(b browser) []string {
 func apply(b browser, option int) browser {
 	b.focus = focusFilters
 	b.filterCursor = len(b.tabs) + option
-	b.onFilterKey("enter")
+	b.onSidebarKey("enter")
 	return b
 }
 

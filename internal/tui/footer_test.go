@@ -125,21 +125,22 @@ func fittingReport() Report {
 // own.
 func TestFooterOffersOnlyKeysThatAct(t *testing.T) {
 	states := map[string][]string{
-		"list":                       nil,
-		"detail":                     {"down", "enter"},
-		"detail on a reference":      {"enter"},
-		"record a reference led to":  {"enter", "enter"},
-		"left pane":                  {"esc"},
-		"typing a search":            {"/", "s"},
-		"search kept":                {"/", "d", "enter"},
-		"search one record matches":  {"/", "third", "enter"},
-		"search nothing matches":     {"/", "zzz", "enter"},
-		"detail of nothing":          {"/", "zzz", "enter", "enter"},
-		"tab shown whole":            {"o"},
-		"left pane, tab shown whole": {"o", "esc"},
-		"tab with a note":            {"s"},
-		"left pane, tab with a note": {"s", "esc"},
-		"full report":                {"t"},
+		"list":                      nil,
+		"detail":                    {"down", "enter"},
+		"detail on a reference":     {"enter"},
+		"record a reference led to": {"enter", "enter"},
+		"sources":                   {"esc"},
+		"filters":                   {"esc", "tab"},
+		"typing a search":           {"/", "s"},
+		"search kept":               {"/", "d", "enter"},
+		"search one record matches": {"/", "third", "enter"},
+		"search nothing matches":    {"/", "zzz", "enter"},
+		"detail of nothing":         {"/", "zzz", "enter", "enter"},
+		"tab shown whole":           {"o"},
+		"sources, tab shown whole":  {"o", "esc"},
+		"tab with a note":           {"s"},
+		"sources, tab with a note":  {"s", "esc"},
+		"full report":               {"t"},
 	}
 	for size, report := range map[string]func() Report{"larger": footerReport, "smaller": fittingReport} {
 		opened := func() browser { return sized(newBrowser(report()), footerWidth, 30) }
@@ -176,6 +177,25 @@ func holdsToFooter(t *testing.T, name string, reach func() browser) {
 	}
 	if next, _ := pressNamed(reach(), "r"); (next.refreshing.phase == refreshSizing) != offered["r"] {
 		t.Errorf("%s: r refreshes: %t, and is offered: %t; the footer: %s", name, !offered["r"], offered["r"], footer)
+	}
+}
+
+// On the sources the footer names where enter goes and, in the narrowest window
+// that shows the left pane, that tab goes to the filters of a source that has
+// them; elsewhere it names the next pane.
+func TestFooterNamesTheWayFromTheSources(t *testing.T) {
+	const narrowest = filterWidth + paneRule + minWidth
+	for source, want := range map[string]string{
+		"f": "(up/down) source   (enter) list   (tab) filters",
+		"o": "(up/down) source   (enter) detail",
+		"s": "(up/down) source   (enter) detail",
+	} {
+		for _, width := range []int{narrowest, footerWidth} {
+			footer := plain(pressAll(sized(newBrowser(fittingReport()), width, 30), source, "esc").helpView())
+			if !strings.HasPrefix(footer, want) || strings.Count(footer, "(tab)") > 1 {
+				t.Errorf("%s at %d columns: the footer is %q, want it to begin %q and name tab once", source, width, footer, want)
+			}
+		}
 	}
 }
 
