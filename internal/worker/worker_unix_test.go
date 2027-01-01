@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -29,12 +30,40 @@ const (
 
 	// patience is the longest a test waits for what is to happen at once.
 	patience = 15 * time.Second
+
+	// The waits of quick, in place of those owatch runs with: each long
+	// enough to tell apart on a machine that is busy, and short enough to
+	// wait out.
+	quickEnds    = 300 * time.Millisecond
+	quickStops   = 3 * time.Second
+	quickRepeats = 500 * time.Millisecond
+
+	// soon is a gap within quickRepeats that the kernel still keeps two
+	// signals apart over, and after is one past it.
+	soon  = quickRepeats / 5
+	after = 2 * quickRepeats
+
+	// held is how long a test's stand-in for a process that is held stays,
+	// past every wait of a test, and poll how often it looks whether to.
+	held = 2 * patience
+	poll = 20 * time.Millisecond
+
+	// drained is how long the rest of a pipe a worker may still hold is read
+	// for.
+	drained = 100 * time.Millisecond
+
+	// leeway is how much later than a bound a busy machine may end a parent.
+	leeway = 2 * time.Second
 )
+
+// left is how many seconds the program a worker leaves running stays, which
+// is held.
+var left = strconv.Itoa(int(held / time.Second))
 
 // quick is a parent whose waits a test can wait out.
 var quick = parent{
 	risky: func() bool { return true }, said: os.Stderr,
-	ends: 300 * time.Millisecond, stops: 3 * time.Second, repeats: 500 * time.Millisecond,
+	ends: quickEnds, stops: quickStops, repeats: quickRepeats,
 }
 
 // TestMain runs the binary as a parent or as its worker when it is started as
@@ -64,7 +93,7 @@ func TestMain(m *testing.M) {
 
 // stay waits for as long as the file at path is there.
 func stay(path string) {
-	for end := time.Now().Add(2 * patience); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(held); time.Now().Before(end); time.Sleep(poll) {
 		if _, err := os.Stat(path); err != nil {
 			return
 		}
@@ -89,7 +118,8 @@ func work(args []string) int {
 		time.Sleep(patience)
 	case "orphan":
 		// A program left running must not keep the pipe open.
-		_ = exec.Command("/bin/sleep", "30").Start() //nolint:errcheck // the test fails if it did not
+		sleep := exec.Command("/bin/sleep", left) // #nosec G204 -- a wait the test states
+		_ = sleep.Start()                         //nolint:errcheck // the test fails if it did not
 		os.Exit(0)
 	case "wait":
 		fmt.Println("waiting")
@@ -305,7 +335,7 @@ func signalling(t *testing.T, before, what string, pause time.Duration, signals 
 	_ = r.Wait() //nolint:errcheck // how it ended is returned
 	took = time.Since(began)
 	// Only what is there: a worker left behind may hold the pipe.
-	if err := read.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+	if err := read.SetReadDeadline(time.Now().Add(drained)); err != nil {
 		t.Fatal(err)
 	}
 	rest, _ := io.ReadAll(read) //nolint:errcheck // it ends with the deadline where a worker is left
@@ -335,23 +365,22 @@ func TestStopIsPassedOn(t *testing.T) {
 // moments, as timeout can send it, is one. The kernel makes one of two sent
 // with nothing between them, so they are a little apart here.
 func TestStopOfAHeldWorker(t *testing.T) {
-	const leeway = 2 * time.Second
 	how, took, _, said := signalling(t, "", "deaf", 0, syscall.SIGTERM)
 	if how.Signal() != syscall.SIGTERM || took < quick.stops || took > quick.stops+leeway || !strings.Contains(said, "is held") {
 		t.Errorf("one request: %v after %s saying %q, want it ended after %s", how, took, said, quick.stops)
 	}
-	if how, took, _, _ := signalling(t, "", "deaf", quick.repeats/5, syscall.SIGTERM, syscall.SIGTERM); how.Signal() != syscall.SIGTERM || took < quick.stops {
+	if how, took, _, _ := signalling(t, "", "deaf", soon, syscall.SIGTERM, syscall.SIGTERM); how.Signal() != syscall.SIGTERM || took < quick.stops {
 		t.Errorf("one sent twice: %v after %s, want it taken for one", how, took)
 	}
-	if how, took, _, _ := signalling(t, "", "deaf", 2*quick.repeats, syscall.SIGTERM, syscall.SIGTERM); how.Signal() != syscall.SIGTERM || took >= quick.stops {
+	if how, took, _, _ := signalling(t, "", "deaf", after, syscall.SIGTERM, syscall.SIGTERM); how.Signal() != syscall.SIGTERM || took >= quick.stops {
 		t.Errorf("a second request: %v after %s, want it ended before %s", how, took, quick.stops)
 	}
 }
 
 // A signal owatch was started to ignore, as nohup does, ends neither process.
 func TestIgnoredSignalStaysIgnored(t *testing.T) {
-	how, took, _, _ := signalling(t, "trap '' HUP", "wait", 2*quick.repeats, syscall.SIGHUP, syscall.SIGTERM)
-	if how.Signal() != syscall.SIGTERM || took < 2*quick.repeats {
+	how, took, _, _ := signalling(t, "trap '' HUP", "wait", after, syscall.SIGHUP, syscall.SIGTERM)
+	if how.Signal() != syscall.SIGTERM || took < after {
 		t.Errorf("ended with %v after %s, want the termination to have ended it", how, took)
 	}
 }

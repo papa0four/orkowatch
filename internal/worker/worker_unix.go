@@ -44,6 +44,19 @@ const (
 	// adds to a signal's number for the status of a process it ended.
 	failed   = 1
 	signaled = 128
+
+	// endsWithin is how long a worker that has given its status has to end
+	// before it is named as held: a process that is not held ends in less.
+	endsWithin = 2 * time.Second
+
+	// sameRequest is how long after a signal another is the same request and
+	// not a second one. timeout and sudo send theirs with nothing between
+	// them, and a person does not press twice within it.
+	sameRequest = time.Second
+
+	// delivery is how long this process waits for a signal it sent itself,
+	// which ends it before the wait is over.
+	delivery = time.Second
 )
 
 // stops are the signals that ask owatch to end.
@@ -69,7 +82,7 @@ type parent struct {
 // Run does work with args and returns the status to exit with. Where a mount
 // of the host can hold the process that reads it, a worker does the work.
 func Run(args []string, work func(args []string) int) int {
-	p := parent{risky: risky, said: os.Stderr, ends: 2 * time.Second, stops: treewalk.ReadBound, repeats: time.Second}
+	p := parent{risky: risky, said: os.Stderr, ends: endsWithin, stops: treewalk.ReadBound, repeats: sameRequest}
 	return p.run(args, work)
 }
 
@@ -261,7 +274,7 @@ func endBy(s syscall.Signal) int {
 	case syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGKILL:
 		signal.Reset(s)
 		if syscall.Kill(os.Getpid(), s) == nil {
-			time.Sleep(time.Second) // it is on its way
+			time.Sleep(delivery)
 		}
 	}
 	return signaled + int(s)
