@@ -364,9 +364,10 @@ where the released beta was run.
   distributions it covers. On OpenBSD 8.0, `owatch osinfo`, `owatch listeners`, and
   the firewall check of `owatch audit` were run and work, and the other commands say what
   they can't do there. On an Intel Mac with macOS 15.8.5, the install script, `owatch
-  osinfo`, and the users check of `owatch audit` were run and work. On
-  NetBSD 11.1, `owatch data status` was run and works. The other commands have not been run
-  there, so their output is unproven.
+  osinfo`, and the users check of `owatch audit` were run and work; matching with
+  vulnerabilities, `owatch software`, and `owatch all` have not been run on a Mac. On
+  NetBSD 11.1, `owatch osinfo`, `owatch all`, and `owatch data status` were run and work,
+  and the other commands say what they can't do there.
 - **Network mounts.** The rules on network mounts go by the host's own mount
   table, on Linux and FreeBSD. They do not see that a disk image, a
   container's root, or a FUSE filesystem over other directories is itself
@@ -396,16 +397,18 @@ where the released beta was run.
     kernel is not Ubuntu's, a custom kernel under WSL, and WSL 1, which runs no
     Linux kernel, is stated as not judged, as are a FreeBSD version that names
     no release and patch level, such as `-STABLE`, and a jail's kernel.
-  - NetBSD has no audit rules, so `owatch audit` fails there and
-    `owatch all` reports its audit module as `error`; the other commands run.
+  - NetBSD has no audit rules, and its installed software is not read, so `owatch audit`
+    and `owatch software` fail there and `owatch all` reports both modules as `error`.
+    No dataset covers NetBSD, so nothing on it is matched with vulnerabilities.
   - macOS's SSH server, firewall, and file permissions are not judged, and its users
     check reads no password state, so an account with an empty password is not found
     there. An account disabled with `pwpolicy -disableuser` is marked in any run. One
     disabled by `DisabledUser` in its own record is marked only in a run as root,
     since any other account can read that of its own record alone. An account locked
     out by a password policy is not marked as disabled.
-  - OpenBSD's users, SSH server, and file permissions are not judged, and no dataset
-    covers OpenBSD, so nothing on it is matched with vulnerabilities.
+  - OpenBSD's users, SSH server, and file permissions are not judged, its installed
+    software is not read, so `owatch software` fails there, and no dataset covers
+    OpenBSD, so nothing on it is matched with vulnerabilities.
 
 ## Getting help
 

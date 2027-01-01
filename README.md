@@ -295,7 +295,7 @@ The [full key reference](docs/reference/results_browser.md#keys) covers every de
 
 | | Linux | Windows | FreeBSD | macOS |
 |---|---|---|---|---|
-| System and its vulnerabilities (`osinfo`) | yes | yes | yes | untested |
+| System and its vulnerabilities (`osinfo`) | yes | yes | yes | system yes, vulnerabilities untested |
 | Software and its vulnerabilities (`software`) | yes | yes | yes | untested |
 | Sockets (`listeners`) | yes | yes | yes | not yet |
 | Security audit (`audit`) | yes | yes | yes | user accounts only |
@@ -308,14 +308,15 @@ The [full key reference](docs/reference/results_browser.md#keys) covers every de
   ARM machine yet.
 - **Windows:** the beta was run on Windows 10 and Windows 11.
 - **FreeBSD:** the beta was run on FreeBSD 15.1.
-- **macOS:** on an Intel Mac with macOS 15.8.5, the install script works and `audit`
-  checks user accounts. The other audit checks aren't available there yet, and the rest
-  hasn't been run on a Mac.
+- **macOS:** on an Intel Mac with macOS 15.8.5, the install script and `osinfo` work, and
+  `audit` checks user accounts. Sockets and the other audit checks aren't available there
+  yet. The software list, `all`, and matching with vulnerabilities haven't been run on a
+  Mac.
 - **OpenBSD:** built from source, `osinfo` and `listeners` work on OpenBSD 8.0, and
   `audit` checks the firewall. The software list and the other audit checks aren't
   available there yet.
-- **NetBSD:** built from source, `data status` works on NetBSD 11.1. The other commands
-  haven't been run there.
+- **NetBSD:** built from source, `osinfo` and `data status` work on NetBSD 11.1. The
+  software list, sockets, and the audit aren't available there yet.
 
 The user guide lists [what owatch checks on each system, and what it
 can't](docs/user_guide.md#known-limitations).
