@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -39,7 +40,10 @@ type (
 	// sshDirs judges each account's ~/.ssh. unread counts the accounts whose
 	// directory could not be examined, judged those whose could, and passed
 	// names what was left alone, a link or a filesystem the scan keeps off.
+	// host holds each read to a bound, since a home can be on a filesystem
+	// that stops answering.
 	sshDirs struct {
+		host   fs.ReadLinkFS
 		groups hostGroups
 		plan   scanPlan
 		found  []finding.Evidence
@@ -73,7 +77,7 @@ func checkSSHDirs(ctx context.Context, root string, r *report) {
 	if err != nil {
 		r.note(finding.SymbolWarning, "Which homes are on a network filesystem was not determined: %v", err)
 	}
-	s := sshDirs{groups: fileGroups(accounts, nil), plan: plan}
+	s := sshDirs{host: fspath.Host(ctx, "/"), groups: fileGroups(accounts, nil), plan: plan}
 
 	seen := make(map[string]bool)
 	for _, a := range accounts {
@@ -96,7 +100,7 @@ func (s *sshDirs) conclude(root string, r *report) {
 	case len(s.found) > 0:
 		r.observed(ruleSSHDir, s.found...)
 	case s.unread > 0:
-		r.inconclusive(finding.ResultError, fmt.Sprintf("accounts whose ~/.ssh could not be examined, since only root may enter each home: %d", s.unread), ruleSSHDir)
+		r.inconclusive(finding.ResultError, fmt.Sprintf("accounts whose ~/.ssh could not be examined, in a home only root may enter or on a filesystem that does not answer: %d", s.unread), ruleSSHDir)
 	case s.judged == 0:
 		r.inconclusive(finding.ResultNotApplicable, "no account whose home lies within "+root+" has a ~/.ssh", ruleSSHDir)
 	default:
@@ -112,7 +116,7 @@ func (s *sshDirs) judge(a account.Account) {
 		s.passed = append(s.passed, dir)
 		return
 	}
-	info, err := os.Lstat(dir)
+	info, err := s.host.Lstat(fspath.FromRoot(dir))
 	switch {
 	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
 		return
@@ -125,7 +129,7 @@ func (s *sshDirs) judge(a account.Account) {
 	case !info.IsDir():
 		return
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := fs.ReadDir(s.host, fspath.FromRoot(dir))
 	if err != nil {
 		s.unread++
 		return
@@ -140,12 +144,12 @@ func (s *sshDirs) judge(a account.Account) {
 			f.description, f.harms = "keys that log in as "+a.Name, grantsWrite
 		case name == "rc":
 			f.description, f.harms = "commands sshd runs when "+a.Name+" logs in", grantsWrite
-		case entry.Type().IsRegular() && holdsPrivateKey(f.path):
+		case entry.Type().IsRegular() && s.holdsPrivateKey(f.path):
 			f.description, f.harms = "private key", grantsRead
 		default:
 			continue
 		}
-		info, err := os.Lstat(f.path)
+		info, err := s.host.Lstat(fspath.FromRoot(f.path))
 		switch {
 		case err != nil:
 			s.unread++
@@ -190,7 +194,7 @@ func (s *sshDirs) exposedTo(f sshFile, mode os.FileMode, uid, gid uint32) string
 	for dir := filepath.Dir(f.path); ; dir = filepath.Dir(dir) {
 		// One that cannot be read is taken to let others by, as a finding too
 		// many is seen and one too few is not.
-		if above, err := os.Stat(dir); err == nil {
+		if above, err := fs.Stat(s.host, fspath.FromRoot(dir)); err == nil {
 			_, of, _, _ := fileIdentity(above)
 			enter := above.Mode().Perm()&grantsEnter != 0
 			byGroup := above.Mode().Perm()&(grantsEnter<<groupShift) != 0
@@ -221,8 +225,8 @@ func (s *sshDirs) exposedTo(f sshFile, mode os.FileMode, uid, gid uint32) string
 // holdsPrivateKey reports whether a file's first line begins a private key, in
 // any of the forms ssh-keygen writes. No more of it is read, and nothing of it
 // is kept. One this run may not read is not known to be one.
-func holdsPrivateKey(path string) bool {
-	f, err := fspath.OpenRegular(path)
+func (s *sshDirs) holdsPrivateKey(path string) bool {
+	f, err := s.host.Open(fspath.FromRoot(path))
 	if err != nil {
 		return false
 	}
@@ -233,4 +237,10 @@ func holdsPrivateKey(path string) bool {
 	}
 	first, _, _ := strings.Cut(string(head), "\n")
 	return strings.HasPrefix(first, "-----BEGIN ") && strings.HasSuffix(strings.TrimSpace(first), "PRIVATE KEY-----")
+}
+
+// keepsOff reports whether path lies on a filesystem the scan leaves out. A
+// mount left out only because its files are walked elsewhere is not one.
+func (p *scanPlan) keepsOff(path string) bool {
+	return slices.ContainsFunc(p.left, func(l leftMount) bool { return l.reason != leftSame && fspath.Within(path, l.point) })
 }

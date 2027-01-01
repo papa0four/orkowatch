@@ -27,9 +27,6 @@ type (
 	// and layersUnread why one of them is not known. serves is which machine
 	// answers for a mountNetwork, and protection what the table states of how
 	// the connection to it is protected, empty where it states nothing.
-	// served says a program answers for the filesystem and not the kernel
-	// alone, so that a read of it can wait in a way nothing ends: kind still
-	// says whether it is walked, and served how.
 	mount struct {
 		point        string
 		fstype       string
@@ -42,7 +39,6 @@ type (
 		kind         mountKind
 		serves       mountServer
 		hidden       bool
-		served       bool
 	}
 
 	// mountServer is which machine answers for a network filesystem.
@@ -67,16 +63,12 @@ type (
 	// scanPlan is what a scan of one root covers beyond the root's own
 	// filesystem: the mount points it also walks from, the mount points a
 	// descent stops at because the plan has already decided them, and the
-	// mounts it leaves out. apart holds the mount points of served
-	// filesystems, which are walked like starts but by another process, and
-	// rootApart says the root's own filesystem is one of them.
+	// mounts it leaves out.
 	scanPlan struct {
-		starts    []string
-		apart     []string
-		stops     map[string]struct{}
-		left      []leftMount
-		stray     leftReason
-		rootApart bool
+		starts []string
+		stops  map[string]struct{}
+		left   []leftMount
+		stray  leftReason
 	}
 )
 
@@ -187,7 +179,6 @@ func planScan(root string, mounts []mount) scanPlan {
 	plan := scanPlan{stops: make(map[string]struct{})}
 
 	walked := []mount{rootMount(root, mounts)}
-	plan.rootApart = walked[0].served
 	entered := map[string]bool{root: true}
 	var local, aliases []mount
 	for _, m := range mounts {
@@ -223,10 +214,6 @@ func planScan(root string, mounts []mount) scanPlan {
 			continue
 		}
 		walked = append(walked, m)
-		if m.served {
-			plan.apart = append(plan.apart, m.point)
-			continue
-		}
 		plan.starts = append(plan.starts, m.point)
 	}
 
@@ -244,7 +231,6 @@ func planScan(root string, mounts []mount) scanPlan {
 	}
 
 	slices.Sort(plan.starts)
-	slices.Sort(plan.apart)
 	return plan
 }
 
@@ -257,7 +243,7 @@ func rootMount(root string, mounts []mount) mount {
 	if over.point == "" {
 		return start
 	}
-	start.fsid, start.served = over.fsid, over.served
+	start.fsid = over.fsid
 	if rel, err := filepath.Rel(over.point, root); err == nil {
 		start.shows = filepath.Join(over.shows, rel)
 	}

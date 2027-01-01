@@ -18,7 +18,6 @@ var takesArguments = map[string]bool{
 	"owatch browse":      true,
 	"owatch data import": true,
 	"owatch data remove": true,
-	"owatch scan-apart":  true,
 }
 
 func TestEveryCommandRefusesAStrayArgument(t *testing.T) {

@@ -435,7 +435,6 @@ is listed as the word.
 | `pathcontrol.go` | every | `controlledPaths`, which gathers each component of the paths a check reads once with what is looked for in it (`fspath.Sought`), `componentControl`, a platform's judgment of one, `controlJudgment`, what they came to, and `pathRules`, the rules on them |
 | `mounts_network.go` | every | `controlledPaths.judgeMounts`, which of the components lie on a filesystem another machine serves, and `mountReach`, which follows an overlay or an alias to what is beneath it |
 | `pathcontrol_unix.go`, `pathcontrol_windows.go` | Unix; windows | `pathControl`, which judges a component by its owner and mode, with `hostOwner`; `aclControl`, which judges it by its access control list |
-| `scan_apart_unix.go` | Unix | `ApartCommand`, `WalkApart`, and `readApart`: the second owatch process that walks the filesystems a program serves, and what it sends back |
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
 | `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
 | `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths`, with what each family installs on Linux and FreeBSD, and `platformLocations`, and on darwin its `nameServiceKnows` and `readHostGroups` |
@@ -537,7 +536,9 @@ takes the directories above into account, so a loose mode behind a shut director
 reported, and `sharedBeyond` leaves out a group with no other member. A directory that keeps
 others out and lets its own group in gives that group what the file's mode gives others,
 and the evidence names the directory. A link is not followed, and
-a home on a filesystem the scan keeps off is not entered; both are named.
+a home on a filesystem the scan keeps off is not entered; both are named. Each read goes
+through `fspath.Host`, so a home whose filesystem does not answer leaves its account open
+and the next is judged.
 
 `checkSELinux` judges a scan of the whole host of a family that defines its rule, by the
 mode the kernel states. A container is `notapplicable`, since its host's kernel confines it,
@@ -565,9 +566,10 @@ a pattern.
 What the scan enters is planned first (`planFor`, `planScan`). Each local filesystem
 is walked once; pseudo and network filesystems and mounts hidden under another
 are left, and the report names each one left with why. Linux judges a mount from
-`/proc/self/mountinfo` and `/proc/filesystems`, FreeBSD from `Getfsstat` and the
+its line of the mount table and `/proc/filesystems`, FreeBSD from its entry and the
 kernel's table of filesystem types, where sshfs, which that table does not hold, is known by
-the name of its type where root mounted it. Elsewhere mounts are not judged and the scan says
+the name of its type where root mounted it. `internal/mounttable` reads the table on both.
+Elsewhere mounts are not judged and the scan says
 so.
 
 A FUSE mount on Linux is judged by what the kernel writes in its options (`fuseKind`):
@@ -587,16 +589,10 @@ directory is not taken for a quiet one. A filesystem that goes quiet is given up
 once (`giveUp`, `givenUp`), named `leftStalled` with where it stopped, and passed over
 from then on, and the rest of the scan goes on.
 
-A FUSE read the serving program has taken and never answers cannot be ended even by
-ending the process that made it. So the filesystems a program serves (`mount.served`,
-`scanPlan.apart`) are walked by a second owatch process, which `readApart` starts
-through `hostcmd.Start` as the hidden command `scan-apart` and can leave behind:
-`scanPlanned` walks `herePoints` itself and gives `apartPoints` to it. The reader
-writes what it finds as gob-encoded messages (`apartMessage`) and a line every third of the
-bound to show it is alive (`apartSender`); `takeApart` reads them under the same bound.
-A reader that cannot be ended is named in the report with its process, and ends when
-the filesystem is unmounted. A scan root that is itself on a served filesystem is not
-read by the first process at all (`servedRoot`): the reader resolves it.
+A read given up on is still in the kernel, and on some filesystems it cannot be ended even
+by ending the process that made it. The scan does not deal with that: where the mount table
+names such a filesystem, the whole of owatch runs in a process that can be left behind
+([Host access](host_access.md#internalworker)).
 
 A file recorded under a directory chain whose mode bits deny everyone but root is
 recorded with `FactReach`. A directory an account other than root owns denies no one,

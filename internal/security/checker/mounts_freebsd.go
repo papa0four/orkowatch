@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/papa0four/orkowatch/internal/fspath"
+	"github.com/papa0four/orkowatch/internal/mounttable"
 )
 
 // The kernel's table of filesystem types and the flags it keeps for each,
@@ -34,8 +35,6 @@ const (
 	vfcNameAt    = vfcPointer
 	vfcFlagsAt   = vfcNameAt + vfcNameSize + 2*vfcFieldSize
 	vfcSize      = (vfcFlagsAt+vfcFieldSize+vfcPointer-1)/vfcPointer*vfcPointer + vfcPointer
-
-	fsidHalfBits = 32
 
 	// unionfs states the directory it shows after which side of the union it
 	// was put on, and sshfs is a type of its own: FreeBSD 15.1 showed both.
@@ -58,26 +57,13 @@ func readMounts() (mounts []mount, judged bool, err error) {
 		return nil, true, err
 	}
 
-	count, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
+	table, err := mounttable.Read()
 	if err != nil {
-		return nil, true, fmt.Errorf("getfsstat: %w", err)
+		return nil, true, err
 	}
-	table := make([]unix.Statfs_t, count)
-	count, err = unix.Getfsstat(table, unix.MNT_NOWAIT)
-	if err != nil {
-		return nil, true, fmt.Errorf("getfsstat: %w", err)
-	}
-
-	mounts = make([]mount, 0, count)
-	for i := range table[:count] {
-		entry := &table[i]
-		m := mount{
-			point:  unix.ByteSliceToString(entry.Mntonname[:]),
-			fstype: unix.ByteSliceToString(entry.Fstypename[:]),
-			shows:  "/",
-			source: unix.ByteSliceToString(entry.Mntfromname[:]),
-			fsid:   filesystemID(entry.Fsid),
-		}
+	mounts = make([]mount, 0, len(table))
+	for _, entry := range table {
+		m := mount{point: entry.Point, fstype: entry.Type, shows: "/", source: entry.Source, fsid: entry.FSID}
 		m.kind = freebsdKind(m.fstype, entry.Owner, flags)
 		switch m.kind {
 		case mountAlias:
@@ -179,11 +165,5 @@ func hiddenMount(m mount) bool {
 	if err != nil {
 		return errors.Is(err, unix.ENOENT)
 	}
-	return filesystemID(at.Fsid) != m.fsid
-}
-
-// filesystemID joins the two halves of a filesystem identifier, which no two
-// mounted filesystems share.
-func filesystemID(id unix.Fsid) uint64 {
-	return uint64(uint32(id.Val[0]))<<fsidHalfBits | uint64(uint32(id.Val[1])) // #nosec G115 -- the halves are bit patterns, not quantities
+	return mounttable.FSID(at.Fsid) != m.fsid
 }
