@@ -214,12 +214,12 @@ used most. These are all of them, and exactly what each one does.
 
 | Key | Action |
 |---|---|
-| the key in the left pane's `key` column (`f`, `o`, `s`, `v`, `l`, `d`, `m`) | Switch to that source from any pane; the left pane lists each source under the headings `key` and `source`, so a new source adds a row |
+| the key in the left pane's `key` column (`f`, `o`, `s`, `v`, `l`, `d`, `m`) | Switch to that source from any pane, with the keyboard staying in the left pane when it is there; the left pane lists each source under the headings `key` and `source`, so a new source adds a row |
 | `[`, `]`, `1` to `9` | Step to the previous or next source, or go to a source by its number |
 | `tab`, `shift+tab` | Move between the left, list and detail panes |
 | up/down, pgup/pgdn, home/end | Move through the focused pane |
 | left/right | Pan the detail pane or the full report sideways |
-| `enter`, and `space` in the left pane | In the left pane, open a source, or on the source already open move to its list, or apply a filter and move to the list it narrowed; in the list, open the selected item in the detail pane; in the detail pane, on a reference to a record, open the source that holds it on that record, with any filter or kept search there that would hide it set to show it, and the keyboard in its detail, where up/down move through it and `esc` goes to its list |
+| `enter`, and `space` in the left pane | In the left pane, open a source and move into it, or apply a filter and move to the list it narrowed; in the list, open the selected item in the detail pane; in the detail pane, on a reference to a record, open the source that holds it on that record, with any filter or kept search there that would hide it set to show it, and the keyboard in its detail, where up/down move through it and `esc` goes to its list |
 | up/down in a detail with references | Go to the next reference, shown reversed, or scroll a line where the next is not yet near; a reference scrolled out of view gives the cursor to the nearest one in view |
 | `backspace` | Go back to the record a reference was followed from, on that reference; each `backspace` goes back one more |
 | `esc` | In the left pane or the list, clear a kept search; with none kept, go from the list back to the left pane, to the filter last applied or to the source last switched to; in the detail pane, go back to the list |

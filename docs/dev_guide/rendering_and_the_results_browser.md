@@ -224,7 +224,7 @@ the keyboard.
 |---|---|
 | A tab's letter, a digit, `[`, `]` | Opens that source, the source of that number, the one before, or the next |
 | `tab`, `shift+tab` | Moves the keyboard to the next pane or the one before |
-| `enter` | In the left pane, opens the source, or goes to the list of the one already open, or applies the filter and goes to the list; in the list, goes to the detail; in the detail, follows the reference under the cursor |
+| `enter` | In the left pane, opens the source and goes into it, or applies the filter and goes to the list; in the list, goes to the detail; in the detail, follows the reference under the cursor |
 | `esc` | In the list or left pane, clears a kept search; in the list with none, goes to the left pane where it is shown; in the detail, goes to the list |
 | `/` | Searches the active tab, where it has a list |
 | `backspace` | Goes back to where the last reference was followed from |

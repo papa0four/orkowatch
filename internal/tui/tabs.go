@@ -884,9 +884,9 @@ func (b browser) tabOf(id string) int {
 	return slices.IndexFunc(b.tabs, func(t tabDef) bool { return t.id == id })
 }
 
-// selectTab makes tab i the active one. Each tab keeps its own search. The
-// keyboard stays in the left pane when the source was chosen there, so the
-// next source is one key away, and goes to the list otherwise.
+// selectTab makes tab i the active one. Each tab keeps its own search. A
+// keyboard in the left pane stays there, so the keys that switch tabs from any
+// pane step through the sources, and goes to the list otherwise.
 func (b *browser) selectTab(i int) {
 	if i == b.active || i < 0 || i >= len(b.tabs) {
 		return
