@@ -141,14 +141,85 @@ func TestSidebarScrollsAndKeepsHotKeys(t *testing.T) {
 	}
 }
 
-// Enter on a source in the left pane opens it and leaves the keyboard there.
+// One press of enter or space on a source in the left pane opens it and takes
+// the keyboard into it, whether it was open already, lists records, is shown
+// whole, or has only a note, and down then moves what it shows.
 func TestSidebarEnterOpensSource(t *testing.T) {
-	b := sized(newBrowser(sidebarReport(1)), 100, 30)
+	const window = 20
+	long := make([]string, 2*window)
+	for i := range long {
+		long[i] = fmt.Sprintf("line %d", i)
+	}
+	r := sidebarReport(3)
+	r.Tabs[1] = Tab{ID: TabSystem, Name: "System", Records: []Record{{Title: "host", Fields: []SummaryLine{{Label: "facts", Lines: long}}}}}
+	r.Tabs[2].Note = strings.Join(long, "\n")
+	moved := func(b browser) int { return b.activePane().cursor + b.activePane().detail.YOffset() }
+	for key, code := range map[string]rune{"enter": tea.KeyEnter, "space": tea.KeySpace} {
+		for source, tab := range r.Tabs {
+			b := pressCode(sized(newBrowser(r), 100, window), tea.KeyEscape)
+			for range source {
+				b = pressCode(b, tea.KeyDown)
+			}
+			if b.focus != focusFilters || b.active != 0 {
+				t.Fatalf("down to %s left pane %d on tab %d, want the left pane on the source open before", tab.Name, b.focus, b.active)
+			}
+			b = pressCode(b, code)
+			if b.active != source || b.focus != focusList {
+				t.Errorf("%s on %s opened tab %d with the keyboard on pane %d", key, tab.Name, b.active, b.focus)
+			}
+			if b = pressCode(b, tea.KeyDown); moved(b) != 1 {
+				t.Errorf("after %s on %s, down moved it by %d, want 1", key, tab.Name, moved(b))
+			}
+		}
+	}
+}
+
+// The arrows pass over the other sources to the filters of the one open, and
+// back, and open none of them.
+func TestSidebarArrowsKeepTheOpenSource(t *testing.T) {
+	b := pressCode(sized(newBrowser(sidebarReport(3)), 100, 40), tea.KeyEscape)
+	for _, key := range []string{"down", "up"} {
+		sidebarWalk(t, &b, key, func() {
+			if b.active != 0 || b.focus != focusFilters {
+				t.Fatalf("%s to row %d left pane %d on tab %d", key, b.filterCursor, b.focus, b.active)
+			}
+		})
+		if want := map[string]int{"down": lastStop(b), "up": 0}[key]; b.filterCursor != want {
+			t.Errorf("%s came to rest on row %d, want %d", key, b.filterCursor, want)
+		}
+	}
+}
+
+// The keys that switch sources from any pane leave the keyboard in the left
+// pane when it is there.
+func TestSourceKeysKeepTheLeftPane(t *testing.T) {
+	for _, key := range []string{"]", "o", "2"} {
+		b := press(pressCode(sized(newBrowser(sidebarReport(3)), 100, 40), tea.KeyEscape), key)
+		if b.tabs[b.active].id != TabSystem || b.focus != focusFilters {
+			t.Errorf("%s opened %q with the keyboard on pane %d, want System and the left pane", key, b.tabs[b.active].id, b.focus)
+		}
+	}
+}
+
+// A source left for another through the left pane and opened again there has
+// the search, the filter, and the selection it was left with.
+func TestSidebarSourceKeepsItsPlace(t *testing.T) {
+	b := apply(sized(newBrowser(filteredReport()), 120, 40), 2)
+	b = pressCode(keep(b, "a"), tea.KeyDown)
+	p := b.activePane()
+	was := fmt.Sprint(b.query, p.groups[0].chosen, p.visible, p.cursor)
+	if p.cursor != 1 {
+		t.Fatalf("the selection is at %d of %v, want the second", p.cursor, p.visible)
+	}
 	b.focus = focusFilters
 	b.filterCursor = 1
-	b.onFilterKey("enter")
-	if b.tabs[b.active].id != TabSystem || b.focus != focusFilters {
-		t.Fatalf("enter opened %q with focus %v", b.tabs[b.active].id, b.focus)
+	b = pressCode(b, tea.KeyEnter)
+	if b.tabs[b.active].id != TabSystem || b.query != "" {
+		t.Fatalf("enter opened %q with the search %q", b.tabs[b.active].id, b.query)
+	}
+	b = pressCode(pressCode(pressCode(b, tea.KeyEscape), tea.KeyUp), tea.KeyEnter)
+	if now := fmt.Sprint(b.query, p.groups[0].chosen, p.visible, p.cursor); b.active != 0 || now != was {
+		t.Errorf("back on tab %d with %s, want the first with %s", b.active, now, was)
 	}
 }
 

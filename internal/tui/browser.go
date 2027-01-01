@@ -439,8 +439,9 @@ func (b browser) filterGroups() []*filterGroup {
 }
 
 // onFilterKey moves through the left pane as one column: the sources, then
-// the options of each of the active tab's filters. Enter or space applies the
-// option under the cursor: it opens a source or sets a filter.
+// the options of each of the active tab's filters. Enter or space opens the
+// source or sets the filter under the cursor and hands the keyboard to what
+// it shows; esc or shift+tab comes back.
 func (b *browser) onFilterKey(key string) {
 	sources := len(b.tabs)
 	page := max(b.bodyHeight()-1, 1)
@@ -463,25 +464,16 @@ func (b *browser) onFilterKey(key string) {
 			b.moveSidebar(len(lines))
 		}
 	case "enter", "space":
+		b.focus = focusList
 		option := b.filterCursor - sources
-		// Enter on the source already open goes into its list, as enter on
-		// a filter does; on another source it opens that one and the
-		// keyboard stays here, so the next source is one key away.
-		if option < 0 && b.filterCursor == b.active {
-			b.focus = focusList
-			return
-		}
 		if option < 0 {
 			b.selectTab(b.filterCursor)
 			return
 		}
-		// A filter applied hands the keyboard to the list it narrowed, ready
-		// to move through or search; esc or shift+tab comes back.
 		for _, g := range b.filterGroups() {
 			if option < len(g.options) {
 				g.chosen = option
 				b.refilter()
-				b.focus = focusList
 				return
 			}
 			option -= len(g.options)

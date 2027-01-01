@@ -143,8 +143,7 @@ func TestFindingsFilters(t *testing.T) {
 
 // Choosing a filter hands the keyboard to the list it narrowed, and esc from
 // the list goes back to the left pane, to the filter last applied. With a
-// search kept, the first esc clears it and the second goes back. Choosing a
-// source keeps the keyboard in the left pane, so the next is one key away.
+// search kept, the first esc clears it and the second goes back.
 func TestFilterFocus(t *testing.T) {
 	b := sized(newBrowser(filteredReport()), 120, 40)
 	b = apply(b, 2)
@@ -170,20 +169,6 @@ func TestFilterFocus(t *testing.T) {
 	}
 	if b = pressCode(b, 0x1b); b.focus != focusFilters {
 		t.Errorf("the second esc left the keyboard on pane %d", b.focus)
-	}
-
-	b.filterCursor = 1
-	b.onFilterKey("enter")
-	if b.focus != focusFilters || b.tabs[b.active].id != TabSystem {
-		t.Errorf("choosing a source left pane %d on %q, want the left pane on System", b.focus, b.tabs[b.active].id)
-	}
-
-	// Enter on the source already open goes into its list.
-	b.filterCursor = 0
-	b.onFilterKey("enter")
-	b.onFilterKey("enter")
-	if b.focus != focusList || b.active != 0 {
-		t.Errorf("enter on the open source left pane %d on tab %d, want its list", b.focus, b.active)
 	}
 }
 
