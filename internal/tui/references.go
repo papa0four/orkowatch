@@ -123,7 +123,7 @@ func (r Record) leads(held map[string]map[string]bool) error {
 // keyboard in the list, so it needs no word here.
 func (b browser) keyReferences() {
 	p := b.activePane()
-	p.key(!b.showText && (b.focus == focusDetail || (p.listless() && b.focus != focusFilters)))
+	p.key(!b.showText && (b.focus == focusDetail || (p.listless() && !b.inLeftPane())))
 }
 
 // key gives the detail the keyboard or takes it away, and draws the cursor's

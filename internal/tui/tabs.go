@@ -885,8 +885,8 @@ func (b browser) tabOf(id string) int {
 }
 
 // selectTab makes tab i the active one. Each tab keeps its own search. A
-// keyboard in the left pane stays there, so the keys that switch tabs from any
-// pane step through the sources, and goes to the list otherwise.
+// keyboard in the left pane goes to its sources, so the keys that switch tabs
+// from any pane step through them, and to the list otherwise.
 func (b *browser) selectTab(i int) {
 	if i == b.active || i < 0 || i >= len(b.tabs) {
 		return
@@ -895,7 +895,9 @@ func (b *browser) selectTab(i int) {
 	b.active = i
 	b.query = b.queries[i]
 	b.searching = false
-	if b.focus != focusFilters {
+	if b.inLeftPane() {
+		b.focus = focusSources
+	} else {
 		b.focus = focusList
 	}
 	b.filterCursor = i
@@ -936,8 +938,8 @@ func (b browser) onRecordKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if p.toggleFold(k) {
 		return b, nil
 	}
-	if b.focus == focusFilters {
-		b.onFilterKey(k)
+	if b.inLeftPane() {
+		b.onSidebarKey(k)
 		return b, nil
 	}
 	if p.listless() || b.focus == focusDetail {

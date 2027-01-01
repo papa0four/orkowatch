@@ -86,8 +86,10 @@ whole-filesystem scan produces far more lines than a terminal keeps. Every
 command opens the same layout. The left pane lists the sources, each with the
 key that opens it, above the active source's filters and the run's summary; it
 scrolls when it is taller than the window, and a window too narrow for it shows
-the sources as a bar along the top. The cursor stops on the sources and the
-filter options; up and down go to the next stop when it is on the next line or in
+the sources as a bar along the top. The keyboard is on the sources or on the
+filters, and the heading of the one it is on is lit. On the sources, the cursor is
+on the open one, and moving it opens the source it comes to. On the filters, it stops
+on their options; up and down go to the next one when it is on the next line or in
 view, and otherwise scroll the pane a line, so every line of it, the summary's last
 included, can be brought into view, and the line the cursor is on stays in the row
 at that edge. `more above` and `more below` mark an edge with more beyond it.
@@ -214,15 +216,15 @@ used most. These are all of them, and exactly what each one does.
 
 | Key | Action |
 |---|---|
-| the key in the left pane's `key` column (`f`, `o`, `s`, `v`, `l`, `d`, `m`) | Switch to that source from any pane, with the keyboard staying in the left pane when it is there; the left pane lists each source under the headings `key` and `source`, so a new source adds a row |
+| the key in the left pane's `key` column (`f`, `o`, `s`, `v`, `l`, `d`, `m`) | Switch to that source from any pane, with the keyboard on the sources when it was in the left pane; the left pane lists each source under the headings `key` and `source`, so a new source adds a row |
 | `[`, `]`, `1` to `9` | Step to the previous or next source, or go to a source by its number |
-| `tab`, `shift+tab` | Move between the left, list and detail panes |
-| up/down, pgup/pgdn, home/end | Move through the focused pane |
+| `tab`, `shift+tab` | Move between the sources, the filters, the list, and the detail, passing over the filters of a source that has none; the filters are come to on the option last under the cursor, or else on the one chosen in the first of them |
+| up/down, pgup/pgdn, home/end | Move through what the keyboard is on; on the sources, open the one come to |
 | left/right | Pan the detail pane or the full report sideways |
-| `enter`, and `space` in the left pane | In the left pane, open a source and move into it, or apply a filter and move to the list it narrowed; in the list, open the selected item in the detail pane; in the detail pane, on a reference to a record, open the source that holds it on that record, with any filter or kept search there that would hide it set to show it, and the keyboard in its detail, where up/down move through it and `esc` goes to its list |
+| `enter`, and `space` in the left pane | On the sources, move into the open one; on the filters, apply one and move to the list it narrowed; in the list, open the selected item in the detail pane; in the detail pane, on a reference to a record, open the source that holds it on that record, with any filter or kept search there that would hide it set to show it, and the keyboard in its detail, where up/down move through it and `esc` goes to its list |
 | up/down in a detail with references | Go to the next reference, shown reversed, or scroll a line where the next is not yet near; a reference scrolled out of view gives the cursor to the nearest one in view |
 | `backspace` | Go back to the record a reference was followed from, on that reference; each `backspace` goes back one more |
-| `esc` | In the left pane or the list, clear a kept search; with none kept, go from the list back to the left pane, to the filter last applied or to the source last switched to; in the detail pane, go back to the list |
+| `esc` | In the left pane or the list, clear a kept search; with none kept, go from the list back to the left pane, to the filter the cursor was last on or to the source last switched to; in the detail pane, go back to the list |
 | `/` | Search the active source, where it lists more than one record: each record's heading, title, fields, and references; the detail then shows, of each field of many lines, as a finding's evidence, only the lines that match. The keyboard moves to the list, and every key types into the search but `enter`, which keeps it, `esc`, which clears it, `backspace`, and ctrl+c. Each source keeps its own |
 | `a` | On Findings, switch the `show` filter between the rules that need attention (findings, rules that could not be evaluated, and rules that list CVEs in what they rest on) and every rule, the checks that list none among them; on Software, where its packages were matched, switch between every package and the affected ones |
 | `x` | Show whole every field of the selected record that is shown in part, and move the detail to the first, and the part again; the footer names each field it opens or closes: a field of many lines, as a finding's evidence, past its first 500 lines, and a text, as a vulnerability's description or workaround, of more than 6 lines, which is shown by its first 6. A text that holds what a search is kept for is already shown whole, and `x` does not act on it |
