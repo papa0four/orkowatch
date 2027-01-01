@@ -346,10 +346,11 @@ where the released beta was run.
   distributions it covers. On OpenBSD 8.0, `owatch osinfo`, `owatch listeners`, and
   the firewall check of `owatch audit` were run and work, and the other commands say what
   they can't do there. On an Intel Mac with macOS 15.8.5, the install script, `owatch
-  osinfo`, and the users check of `owatch audit` were run and work; matching with
-  vulnerabilities, `owatch software`, and `owatch all` have not been run on a Mac. On
-  NetBSD 11.1, `owatch osinfo` and `owatch all` were run and work, and the other commands
-  say what they can't do there.
+  data refresh`, `owatch osinfo`, `owatch software`, `owatch all`, and the users check of
+  `owatch audit` were run and work, and the system and its applications were matched with
+  vulnerabilities; owatch has not been run on Apple silicon. On NetBSD 11.1, `owatch
+  osinfo` and `owatch all` were run and work, and the other commands say what they can't
+  do there.
 - **What is matched.** Installed packages on AlmaLinux, Alpine, CentOS Stream,
   Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle Linux, Red Hat
   Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu; the
