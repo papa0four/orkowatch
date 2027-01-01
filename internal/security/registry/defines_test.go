@@ -84,14 +84,14 @@ func TestDefines(t *testing.T) {
 	}
 }
 
-// The FreeBSD file defines the SSH rules its sshd is judged by, the three it
+// The FreeBSD file defines the SSH rules its sshd is judged by, those it
 // shares with Linux at Linux's baseline, and neither rule for a directive left
 // unset: its manual states the default, so an unset directive is judged.
 func TestFreeBSDSSHRules(t *testing.T) {
 	freebsd := OSContext{Platform: PlatformUnix, Families: []Distro{DistroFreeBSD}}
 	linux := OSContext{Platform: PlatformLinux, Families: []Distro{DistroGeneric}}
 
-	for _, key := range []FindingKey{"ssh.config_not_found", "ssh.root_login_permitted", "ssh.password_auth_enabled", "ssh.config_path_controlled"} {
+	for _, key := range []FindingKey{"ssh.config_not_found", "ssh.root_login_permitted", "ssh.password_auth_enabled", "ssh.config_path_controlled", "ssh.config_path_on_network"} {
 		here, ok := Lookup(freebsd, key)
 		there, _ := Lookup(linux, key)
 		if !ok || here.CVSSVector != there.CVSSVector || here.CWE != there.CWE {
@@ -108,7 +108,7 @@ func TestFreeBSDSSHRules(t *testing.T) {
 	}
 }
 
-// The FreeBSD file defines the six permissions rules, each scored as Linux
+// The FreeBSD file defines the permissions rules, each scored as Linux
 // scores the same condition.
 func TestFreeBSDPermissionsRules(t *testing.T) {
 	freebsd := OSContext{Platform: PlatformUnix, Families: []Distro{DistroFreeBSD}}
@@ -118,6 +118,7 @@ func TestFreeBSDPermissionsRules(t *testing.T) {
 		"permissions.path_exceeds_expected_mode",
 		"permissions.critical_path_not_root_owned",
 		"permissions.path_controlled",
+		"permissions.path_on_network",
 		"permissions.suid_sgid_binary",
 		"permissions.world_writable_file",
 		"permissions.unowned_file",
