@@ -67,6 +67,12 @@ func testControl() pathControl {
 	}
 }
 
+// onRoot is the mount table of a host with its root on a disk and the mounts
+// made after it, in order.
+func onRoot(after ...mount) mountTable {
+	return func() ([]mount, bool, error) { return append([]mount{local("/", "/", fsRoot)}, after...), true, nil }
+}
+
 // A service account owns its directory and what is under it, and nothing
 // beside it; an account that is not it owns nothing there, and neither does
 // an account that was not found, whose identifier is not one.
@@ -192,7 +198,7 @@ func TestControlledPaths(t *testing.T) {
 		},
 	} {
 		fsys := rootOwned(tc.fsys)
-		held := newControlledPaths(testControl())
+		held := newControlledPaths(testControl(), onRoot())
 		for _, read := range tc.reads {
 			trail, err := fspath.Follow(fsys, read)
 			held.add("/"+read, trail, err)
@@ -223,7 +229,7 @@ func TestControlledPathsHoldAComponentOnce(t *testing.T) {
 		"etc": {Mode: fs.ModeDir | 0o755, Sys: byAlice}, "etc/passwd": rootFile(), "etc/group": rootFile(),
 		"etc/shadow": ownedLink("passwd", byAlice),
 	})
-	held := newControlledPaths(testControl())
+	held := newControlledPaths(testControl(), onRoot())
 	for _, read := range []string{"etc/passwd", "etc/group", "etc/passwd", "etc/shadow"} {
 		trail, err := fspath.Follow(fsys, read)
 		held.add("/"+read, trail, err)
@@ -249,7 +255,7 @@ func TestControlledPathsHoldAComponentOnce(t *testing.T) {
 // it is named as unread.
 func TestControlledPathsOwnerNotKnown(t *testing.T) {
 	fsys := rootOwned(fstest.MapFS{"etc/app": {Mode: fs.ModeDir | 0o777}, "etc/app/conf": rootFile()})
-	held := newControlledPaths(testControl())
+	held := newControlledPaths(testControl(), onRoot())
 	for range 2 {
 		trail, err := fspath.Follow(fsys, "etc/app/conf")
 		if err != nil {
@@ -272,7 +278,7 @@ func TestControlledPathsOwnerNotKnown(t *testing.T) {
 func TestControlledPathsNameAWalkCutShort(t *testing.T) {
 	fsys := rootOwned(fstest.MapFS{"etc/app/conf": rootFile(), "etc/gone": ownedLink("absent", byRoot)})
 	refused := &fs.PathError{Op: "lstat", Path: "etc/app/conf", Err: fs.ErrPermission}
-	held := newControlledPaths(testControl())
+	held := newControlledPaths(testControl(), onRoot())
 	for _, read := range []string{"etc/absent", "etc/gone", "etc/app/conf/under"} {
 		trail, err := fspath.Follow(fsys, read)
 		if err == nil {
@@ -379,7 +385,7 @@ func TestCriticalPathComponents(t *testing.T) {
 // controlledBy is how each component the library's files walked is
 // controlled, by the path of the component, and the paths read through it.
 func controlledBy(files *fspath.Files) (access, source map[string]string) {
-	controlled := newControlledPaths(testControl())
+	controlled := newControlledPaths(testControl(), onRoot())
 	controlled.addWalked(files, "/")
 	access, source = map[string]string{}, map[string]string{}
 	for _, e := range controlled.judge().held {

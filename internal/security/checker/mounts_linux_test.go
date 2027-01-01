@@ -6,6 +6,7 @@ package checker
 
 import (
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -105,8 +106,8 @@ func TestParseMountInfoLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := mount{point: "/mnt/my disk", fstype: "ext4", shows: "/sub dir", fsid: 7 << 32, kind: mountLocal}
-	if line.mount != want || line.id != 605 || line.parent != 85 {
+	want := mount{point: "/mnt/my disk", fstype: "ext4", shows: "/sub dir", source: "/dev/loop0", fsid: 7 << 32, kind: mountLocal}
+	if !reflect.DeepEqual(line.mount, want) || line.id != 605 || line.parent != 85 {
 		t.Errorf("parsed %+v, want mount %+v with id 605 and parent 85", line, want)
 	}
 
@@ -296,5 +297,69 @@ func TestReadMountsOnThisHost(t *testing.T) {
 	}
 	if !slices.ContainsFunc(mounts, func(m mount) bool { return m.point == "/" && !m.hidden }) {
 		t.Errorf("no mount at / among %d mounts", len(mounts))
+	}
+}
+
+// What was mounted, which machine answers, and what is stated of the
+// connection, from lines the kernel wrote on Debian 13 (6.12) with the
+// addresses and names replaced. Only options that bear on the connection are
+// kept: a Ceph and an SMB line name the account.
+func TestNetworkMountsSayTheirServer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		line, source, protection string
+		serves                   mountServer
+	}{
+		"nfs": {
+			`61 30 0:50 / /mnt/n rw,relatime - nfs4 192.0.2.1:/srv/x\040y rw,vers=4.2,rsize=1048576,hard,proto=tcp,sec=sys,clientaddr=192.0.2.2,local_lock=none,addr=192.0.2.1`,
+			"192.0.2.1:/srv/x y", "sec=sys", serverElsewhere,
+		},
+		"nfs over tls": {
+			`61 30 0:50 / /mnt/n rw - nfs4 192.0.2.1:/srv rw,proto=tcp,sec=krb5p,xprtsec=mtls,addr=192.0.2.1`,
+			"192.0.2.1:/srv", "sec=krb5p, xprtsec=mtls", serverElsewhere,
+		},
+		"smb that states nothing": {
+			`61 30 0:50 / /mnt/c rw - cifs //192.0.2.1/share rw,vers=3.1.1,cache=strict,username=alice,uid=0,addr=192.0.2.1`,
+			"//192.0.2.1/share", "", serverElsewhere,
+		},
+		"smb encrypted": {
+			`61 30 0:50 / /mnt/c rw - cifs //192.0.2.1/share rw,vers=3.1.1,sec=ntlmsspi,username=alice,seal`,
+			"//192.0.2.1/share", "sec=ntlmsspi, seal", serverElsewhere,
+		},
+		"ceph":               {`61 30 0:50 / /mnt/c rw - ceph alice@0a.fs=/ rw,name=alice,secret=<hidden>,acl`, "alice@0a.fs=/", "", serverElsewhere},
+		"sshfs":              {`61 30 0:50 / /mnt/s rw - fuse.sshfs alice@192.0.2.1:/srv rw,user_id=0,group_id=0,allow_other`, "alice@192.0.2.1:/srv", "", serverElsewhere},
+		"9p over tcp":        {`61 30 0:50 / /mnt/p rw - 9p 192.0.2.1 rw,access=user,trans=tcp,port=5640`, "192.0.2.1", "trans=tcp", serverElsewhere},
+		"9p from the host":   {`61 30 0:50 / /mnt/p rw - 9p share rw,access=client,trans=virtio`, "share", "trans=virtio", serverOwnHost},
+		"9p over a socket":   {`61 30 0:50 / /mnt/p rw - 9p share rw,trans=fd,rfd=5,wfd=5`, "share", "trans=fd", serverUnknown},
+		"9p that says none":  {`61 30 0:50 / /mnt/p rw - 9p share rw`, "share", "", serverUnknown},
+		"virtiofs":           {`61 30 0:50 / /mnt/v rw - virtiofs share rw`, "share", "", serverOwnHost},
+		"afs, an empty line": {`61 30 0:50 / /afs rw - afs #root.cell. rw`, "#root.cell.", "", serverElsewhere},
+	} {
+		line, err := parseMountInfoLine(tc.line, nil)
+		if err != nil || line.kind != mountNetwork || line.source != tc.source || line.protection != tc.protection || line.serves != tc.serves {
+			t.Errorf("%s: %+v, %v; want %q, %q, and server %d", name, line.mount, err, tc.source, tc.protection, tc.serves)
+		}
+	}
+}
+
+// The directories an overlay shows are read as the kernel writes them: a
+// colon in a name after a backslash, which is itself escaped, two before a
+// layer of data alone, each in an option of its own, and a comma escaped.
+// One named by no whole path is not known, but for the root's.
+func TestOverlayLayers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		point, options string
+		want           []string
+		unread         bool
+	}{
+		"each of a list":   {"/etc", "rw,lowerdir=/a:/b::/c,upperdir=/u,workdir=/w", []string{"/a", "/b", "/c", "/u"}, false},
+		"a colon in one":   {"/etc", `ro,lowerdir=/a\134:b:/c\040d\054e`, []string{"/a:b", "/c d,e"}, false},
+		"one to an option": {"/etc", `rw,lowerdir+=/a:b,lowerdir+=/c,datadir+=/d`, []string{"/a:b", "/c", "/d"}, false},
+		"not a whole path": {"/etc", "ro,lowerdir=/a:b", []string{"/a"}, true},
+		"so at the root":   {"/", "ro,lowerdir=l/A:l/B,upperdir=/var/u", []string{"/var/u"}, false},
+	} {
+		layers, unread := overlayLayers(tc.point, tc.options)
+		if !slices.Equal(layers, tc.want) || (unread != "") != tc.unread {
+			t.Errorf("%s: %q, %q; want %q", name, layers, unread, tc.want)
+		}
 	}
 }

@@ -21,20 +21,32 @@ type (
 	// mount is one mount of the host's mount table as its platform judged it.
 	// fsid is equal for two mounts of one filesystem and for no others. shows
 	// is the directory of that filesystem the mount shows, "/" for all of it.
-	// source is set on a mountAlias alone: the path whose files it shows.
+	// source is what was mounted, as the table states it: a device, another
+	// host's directory, or for a mountAlias the path whose files it shows.
+	// layers are the directories whose files an overlay or an alias shows,
+	// and layersUnread why one of them is not known. serves is which machine
+	// answers for a mountNetwork, and protection what the table states of how
+	// the connection to it is protected, empty where it states nothing.
 	// served says a program answers for the filesystem and not the kernel
 	// alone, so that a read of it can wait in a way nothing ends: kind still
 	// says whether it is walked, and served how.
 	mount struct {
-		point  string
-		fstype string
-		shows  string
-		source string
-		fsid   uint64
-		kind   mountKind
-		hidden bool
-		served bool
+		point        string
+		fstype       string
+		shows        string
+		source       string
+		layers       []string
+		layersUnread string
+		protection   string
+		fsid         uint64
+		kind         mountKind
+		serves       mountServer
+		hidden       bool
+		served       bool
 	}
+
+	// mountServer is which machine answers for a network filesystem.
+	mountServer uint8
 
 	// mountKind is what a platform judged a mount's filesystem to be.
 	mountKind uint8
@@ -82,6 +94,17 @@ const (
 	mountOptical
 	mountOpen
 	mountUnread
+)
+
+const (
+	// serverUnknown is the zero value deliberately: a mount is another
+	// machine's only where what was mounted says so.
+	serverUnknown mountServer = iota
+
+	// serverOwnHost is the host a virtual machine runs on, which controls
+	// the machine already.
+	serverOwnHost
+	serverElsewhere
 )
 
 const (
@@ -230,12 +253,7 @@ func planScan(root string, mounts []mount) scanPlan {
 // a filesystem no other mount can be compared against.
 func rootMount(root string, mounts []mount) mount {
 	start := mount{point: root, shows: "/", kind: mountLocal}
-	var over mount
-	for _, m := range mounts {
-		if !m.hidden && fspath.Within(root, m.point) && len(m.point) >= len(over.point) {
-			over = m
-		}
-	}
+	over := mountOver(mounts, root)
 	if over.point == "" {
 		return start
 	}
@@ -244,6 +262,30 @@ func rootMount(root string, mounts []mount) mount {
 		start.shows = filepath.Join(over.shows, rel)
 	}
 	return start
+}
+
+// noMount is the index of a path that lies on no mount of a table.
+const noMount = -1
+
+// mountAt is the index of the mount a path lies on, the deepest that holds
+// it and is not hidden, and the later of two at one mount point.
+func mountAt(mounts []mount, path string) int {
+	at := noMount
+	for i, m := range mounts {
+		if !m.hidden && (at == noMount || len(m.point) >= len(mounts[at].point)) && fspath.Within(path, m.point) {
+			at = i
+		}
+	}
+	return at
+}
+
+// mountOver is the mount a path lies on, and one of no known kind where it
+// lies on none.
+func mountOver(mounts []mount, path string) mount {
+	if at := mountAt(mounts, path); at != noMount {
+		return mounts[at]
+	}
+	return mount{}
 }
 
 // shownBy reports the mount point of a walked mount whose walk reads the

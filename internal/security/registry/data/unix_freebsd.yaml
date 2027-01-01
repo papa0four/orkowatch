@@ -151,6 +151,65 @@ users.pam_path_controlled:
     - source: NIST
       id: "AC-3"
 
+users.pam_path_on_network:
+  title: "PAM policy file or PAM module is on a network mount"
+  severity: "HIGH"
+  cvss_score: 7.7
+  cvss_vector: "CVSS:4.0/AV:A/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+  records:
+    mount: [description, filesystem, server, protection, source]
+  cwe: "CWE-829"
+  attack_techniques:
+    - id: "T1556.003"
+      basis:
+        - "NIST SI-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1557"
+      basis:
+        - "NIST SI-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    OpenPAM reads, as root for a service that authenticates through it, the
+    service's policy file, every file that policy includes, and the module
+    each rule names. One of these, or a directory or link the system goes
+    through to open one, lies on a filesystem another machine serves. The
+    evidence names each such mount, its server, and the policy files and
+    modules read through it. The mount table of the host says which mounts
+    these are, one beneath a nullfs or unionfs that shows the file among
+    them. FreeBSD does not state how the connection to the server is
+    protected, and the evidence says that and not that there is no
+    protection. A server at an address of this host is reported, since a
+    tunnel to another machine is mounted the same way. A disk image kept on
+    a network mount looks like a local filesystem and is not reported, and
+    neither is a network mount beneath a FUSE filesystem that shows other
+    directories.
+  impact: >
+    The owner and the mode the host sees are what the server says they are.
+    Whoever controls the server, and on a connection that proves neither
+    side whoever is on the network between, decides which policy and which
+    module a service authenticates by. A module is code that runs as root:
+    it can admit any account with no password, or record each password that
+    is entered. Where the server does not answer, no one may be able to log
+    in.
+  resolution: >
+    Keep the file on a filesystem of this host: copy it to its own
+    directory, give it to root with no write access for the group or for
+    everyone, and remove the link, the Include, or the mount that led to the
+    network. Where it has to stay on the network, have the mount prove the
+    server and protect the data: sec=krb5p, with the ticket it needs kept
+    valid, or tls for NFS. Then treat the server, and every account that can
+    write the share, as able to change this host.
+  references:
+    - source: NIST
+      id: "SI-7"
+    - source: NIST
+      id: "SC-8"
+    - source: NIST
+      id: "CM-6"
+
 users.no_password_login_shell:
   title: "Account with no password set has a valid login shell"
   severity: "CRITICAL"
@@ -556,6 +615,64 @@ ssh.config_path_controlled:
     - source: NIST
       id: "AC-3"
 
+ssh.config_path_on_network:
+  title: "OpenSSH server configuration is on a network mount"
+  severity: "HIGH"
+  cvss_score: 7.7
+  cvss_vector: "CVSS:4.0/AV:A/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    packages: true
+  records:
+    mount: [description, filesystem, server, protection, source]
+  cwe: "CWE-15"
+  attack_techniques:
+    - id: "T1556"
+      basis:
+        - "NIST SI-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1557"
+      basis:
+        - "NIST SI-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    sshd reads sshd_config and every file an Include directive names, as
+    root. One of these, or a directory or link the system goes through to
+    open one, lies on a filesystem another machine serves. The evidence
+    names each such mount, its server, and the configuration files read
+    through it. A directory an Include directive is looked for in is judged
+    whether or not it holds a file. The mount table of the host says which
+    mounts these are, one beneath a nullfs or unionfs that shows the file
+    among them. FreeBSD does not state how the connection to the server is
+    protected, and the evidence says that and not that there is no
+    protection. A server at an address of this host is reported, since a
+    tunnel to another machine is mounted the same way. A disk image kept on
+    a network mount looks like a local filesystem and is not reported, and
+    neither is a network mount beneath a FUSE filesystem that shows other
+    directories.
+  impact: >
+    The owner and the mode the host sees are what the server says they are.
+    Whoever controls the server, and on a connection that proves neither
+    side whoever is on the network between, decides what sshd reads as root:
+    it can permit root login, name its own file of authorized keys for every
+    account, or have sshd run a command of its choosing. Where the server
+    does not answer, sshd may not start.
+  resolution: >
+    Keep the file on a filesystem of this host: copy it to its own
+    directory, give it to root with no write access for the group or for
+    everyone, and remove the link, the Include, or the mount that led to the
+    network. Where it has to stay on the network, have the mount prove the
+    server and protect the data: sec=krb5p, with the ticket it needs kept
+    valid, or tls for NFS. Then treat the server, and every account that can
+    write the share, as able to change this host.
+  references:
+    - source: NIST
+      id: "SI-7"
+    - source: NIST
+      id: "SC-8"
+    - source: NIST
+      id: "CM-6"
+
 ssh.root_login_permitted:
   title: "SSH PermitRootLogin is not disabled"
   severity: "CRITICAL"
@@ -794,6 +911,63 @@ permissions.path_controlled:
   references:
     - source: NIST
       id: "AC-3"
+
+permissions.path_on_network:
+  title: "Critical system path is on a network mount"
+  severity: "HIGH"
+  cvss_score: 7.7
+  cvss_vector: "CVSS:4.0/AV:A/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on_nothing: "The rule judges where a file lies, which is no program or component a vulnerability can be in."
+  records:
+    mount: [description, filesystem, server, protection, source]
+  cwe: "CWE-15"
+  attack_techniques:
+    - id: "T1556"
+      basis:
+        - "NIST SI-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1557"
+      basis:
+        - "NIST SI-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    A path the system relies on for accounts, privilege, or service
+    configuration, or a directory or link the system goes through to open
+    it, lies on a filesystem another machine serves. The evidence names each
+    such mount, its server, and the critical paths read through it. A host
+    that starts with its root on the network has all of them there, and the
+    evidence is one mount. The mount table of the host says which mounts
+    these are, one beneath a nullfs or unionfs that shows the file among
+    them. FreeBSD does not state how the connection to the server is
+    protected, and the evidence says that and not that there is no
+    protection. A server at an address of this host is reported, since a
+    tunnel to another machine is mounted the same way. A disk image kept on
+    a network mount looks like a local filesystem and is not reported, and
+    neither is a network mount beneath a FUSE filesystem that shows other
+    directories.
+  impact: >
+    The owner and the mode the host sees are what the server says they are.
+    Whoever controls the server, and on a connection that proves neither
+    side whoever is on the network between, decides what the system reads
+    there as root. For the password files or the sudo configuration this is
+    a path to root; for a service configuration it lets the service be
+    redirected or disabled.
+  resolution: >
+    Keep the file on a filesystem of this host: copy it to its own
+    directory, give it to root with no write access for the group or for
+    everyone, and remove the link, the Include, or the mount that led to the
+    network. Where it has to stay on the network, have the mount prove the
+    server and protect the data: sec=krb5p, with the ticket it needs kept
+    valid, or tls for NFS. Then treat the server, and every account that can
+    write the share, as able to change this host.
+  references:
+    - source: NIST
+      id: "SI-7"
+    - source: NIST
+      id: "SC-8"
+    - source: NIST
+      id: "CM-6"
 
 permissions.path_exceeds_expected_mode:
   title: "File or directory permissions exceed expected mode"

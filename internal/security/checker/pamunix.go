@@ -28,6 +28,10 @@ const (
 	// component of the path to one.
 	rulePAMPaths registry.FindingKey = "users.pam_path_controlled"
 
+	// rulePAMNetwork is the rule on a policy file or a module another machine
+	// serves.
+	rulePAMNetwork registry.FindingKey = "users.pam_path_on_network"
+
 	// noPAMPolicy is why a rule on pam_unix does not apply to a host with no
 	// policy: what admits an account there is not PAM.
 	noPAMPolicy = "no PAM policy is installed on this host"
@@ -52,39 +56,39 @@ type (
 	nullokShips map[registry.Distro][]string
 )
 
-// clear reports whether every component was judged and none is controlled by
-// another account.
+// clear reports whether every component was judged and nothing was found.
 func (j controlJudgment) clear() bool {
 	return len(j.held) == 0 && j.unread == ""
 }
 
-// checkPAMPaths records the rule on who controls the files the host's PAM
+// checkPAMPaths records the rules on the paths of the files the host's PAM
 // library reads. Every chain is read, which walks each policy file and each
 // module a rule names, and each component of each walk is judged: the
 // library opens them as root for every service that authenticates. What
 // could not be opened, or could not be told to be the file loaded, leaves
-// the rule in error where nothing else is found. A host with no policy and
-// nothing found has nothing the rule applies to.
+// a rule in error where nothing else is found. A host with no policy and
+// nothing found has nothing a rule applies to.
 func checkPAMPaths(ctx context.Context, r *report, pam hostPAM) {
-	judgePAMPaths(r, pam, hostPathControl(ctx))
+	judgePAMPaths(r, pam, hostPathControl(ctx), hostMounts(ctx))
 }
 
 // judgePAMPaths is checkPAMPaths with who controls a component judged by
-// control.
-func judgePAMPaths(r *report, pam hostPAM, control pathControl) {
-	rule := platformRules.pamPaths
+// control, and where it lies by mounts.
+func judgePAMPaths(r *report, pam hostPAM, control pathControl, mounts mountTable) {
 	stack := readPAMStack(pam, nil)
-	controlled := newControlledPaths(control)
-	controlled.addWalked(pam.files, "/")
-	judged := controlled.judge()
-	if len(pam.services()) == 0 && judged.clear() {
-		r.inconclusive(finding.ResultNotApplicable, noPAMPolicy, rule)
-		return
+	paths := newControlledPaths(control, mounts)
+	paths.addWalked(pam.files, "/")
+	noPolicy, unjudged := len(pam.services()) == 0, slices.Concat(stack.unseen, stack.unjudged)
+	for _, judged := range paths.judgments(platformRules.pamPaths) {
+		if noPolicy && judged.clear() {
+			r.inconclusive(finding.ResultNotApplicable, noPAMPolicy, judged.rule)
+			continue
+		}
+		if len(unjudged) > 0 {
+			r.inconclusive(finding.ResultError, "part of the PAM configuration could not be judged: "+strings.Join(unjudged, "; "), judged.rule)
+		}
+		judged.conclude(r, judged.rule)
 	}
-	if unjudged := slices.Concat(stack.unseen, stack.unjudged); len(unjudged) > 0 {
-		r.inconclusive(finding.ResultError, "part of the PAM configuration could not be judged: "+strings.Join(unjudged, "; "), rule)
-	}
-	judged.conclude(r, rule)
 }
 
 // readPAMUnix reads what lib's policies ask of pam_unix. admits reports

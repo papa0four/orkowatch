@@ -7,6 +7,8 @@ package checker
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -34,6 +36,7 @@ const (
 	// After the hyphen: the filesystem type, the source, and the options of
 	// the filesystem itself.
 	mountInfoType    = 1
+	mountInfoSource  = 2
 	mountInfoOptions = 3
 
 	// The two types FUSE registers, and the options the kernel writes for
@@ -57,8 +60,10 @@ const (
 // binfmt_misc, hugetlbfs, mqueue, debugfs, tracefs and fusectl were mounted
 // on the Ubuntu host this was written against; the other pseudo-filesystems
 // are named by its /proc/filesystems. nfs, nfs4, cifs, smb3 and zfs were not
-// on that host: the names are the ones their sources register, fs/nfs and
-// fs/smb/client in the kernel and zpl_super.c in OpenZFS.
+// on that host, and neither were ceph, afs, pvfs2, which is OrangeFS, and
+// coda: the names are the ones their sources register, fs/nfs,
+// fs/smb/client, fs/ceph, fs/afs, fs/orangefs, and fs/coda in the kernel and
+// zpl_super.c in OpenZFS.
 // rpc_pipefs, through which the kernel's NFS client speaks to its helpers, was
 // mounted on AlmaLinux 9.9 as it is installed.
 //
@@ -98,7 +103,41 @@ var nodevKinds = map[string]mountKind{
 	"nfs4":     mountNetwork,
 	"cifs":     mountNetwork,
 	"smb3":     mountNetwork,
+	"ceph":     mountNetwork,
+	"afs":      mountNetwork,
+	"pvfs2":    mountNetwork,
+	"coda":     mountNetwork,
 }
+
+// The network filesystems a virtual machine's own host can serve, and the
+// option in which the kernel states the transport of a 9p mount.
+const (
+	plan9Type     = "9p"
+	virtioType    = "virtiofs"
+	plan9Carrier  = "trans="
+	overlayType   = "overlay"
+	optionDivider = ","
+)
+
+// plan9Servers are which machine is at the other end of a 9p transport, by
+// the name the kernel writes it under. tcp and rdma take a network address,
+// and virtio, xen, and vsock lead to the host of a virtual machine. fd and
+// unix, which are left out, take whatever a program on this host has opened,
+// and the table does not say what that is.
+var plan9Servers = map[string]mountServer{
+	"tcp":    serverElsewhere,
+	"rdma":   serverElsewhere,
+	"virtio": serverOwnHost,
+	"xen":    serverOwnHost,
+	"vsock":  serverOwnHost,
+}
+
+// protectionOptions are the options of a network filesystem that say how the
+// connection to its server is protected, as the kernel writes them: sec and
+// xprtsec for NFS (fs/nfs/super.c), sec, seal, and signloosely for SMB
+// (fs/smb/client/cifsfs.c), and trans for 9p (net/9p/client.c). The others
+// are left out of a report, and some name an account.
+var protectionOptions = []string{"sec", "xprtsec", "seal", "signloosely", "trans"}
 
 // fuseServers judges the programs that serve a FUSE mount, by the subtype
 // each gives its mounts. Each was mounted and read on a host before it was
@@ -209,6 +248,91 @@ func fuseAccess(options string) (mounter uint32, open, stated bool) {
 	return mounter, open, stated
 }
 
+// linuxServer is which machine answers for a network filesystem.
+func linuxServer(fstype, options string) mountServer {
+	switch fstype {
+	case virtioType:
+		return serverOwnHost
+	case plan9Type:
+		for option := range strings.SplitSeq(options, optionDivider) {
+			if carrier, found := strings.CutPrefix(option, plan9Carrier); found {
+				return plan9Servers[carrier]
+			}
+		}
+		return serverUnknown
+	}
+	return serverElsewhere
+}
+
+// statedProtection is those of options that say how a network filesystem's
+// connection is protected.
+func statedProtection(options string) string {
+	var stated []string
+	for option := range strings.SplitSeq(options, optionDivider) {
+		if name, _, _ := strings.Cut(option, "="); slices.Contains(protectionOptions, name) {
+			stated = append(stated, option)
+		}
+	}
+	return strings.Join(stated, ", ")
+}
+
+// overlayLayers are the directories an overlay at point shows the files of,
+// from the options the kernel writes for it. The layers of an overlay that is
+// the root are named from before it was, or by the host of a container, so
+// one that is no whole path is passed over there and is a layer that is not
+// known anywhere else.
+func overlayLayers(point, options string) (layers []string, unread string) {
+	for option := range strings.SplitSeq(options, optionDivider) {
+		name, value, _ := strings.Cut(option, "=")
+		value = unescapeMountInfo(value)
+		var named []string
+		switch name {
+		case "lowerdir":
+			named = splitLayers(value)
+		case "lowerdir+", "datadir+", "upperdir":
+			named = []string{value}
+		}
+		for _, layer := range named {
+			switch {
+			case filepath.IsAbs(layer):
+				layers = append(layers, filepath.Clean(layer))
+			case point != "/":
+				unread = fmt.Sprintf("the layer %s is not named by a whole path", layer)
+			}
+		}
+	}
+	return layers, unread
+}
+
+// splitLayers splits a lowerdir option as overlayfs does: at each colon, two
+// before a layer that holds data alone, with a backslash before a colon or a
+// backslash that is part of a name.
+func splitLayers(value string) []string {
+	var layers []string
+	var layer strings.Builder
+	end := func() {
+		if layer.Len() > 0 {
+			layers = append(layers, layer.String())
+		}
+		layer.Reset()
+	}
+	escaped := false
+	for _, c := range []byte(value) {
+		switch {
+		case !escaped && c == '\\':
+			escaped = true
+			continue
+		case !escaped && c == ':':
+			end()
+			continue
+		}
+		layer.WriteByte(c)
+		escaped = false
+	}
+	end()
+	return layers
+}
+
 // parseMountInfo reads a mountinfo table. A line it cannot read fails the
 // whole table rather than dropping a mount the scan would then walk into
 // unjudged.
@@ -268,23 +392,25 @@ func parseMountInfoLine(text string, backed map[string]bool) (mountInfoLine, err
 	}
 
 	fstype := fields[end+mountInfoType]
-	var options string
+	var source, options string
 	if end+mountInfoOptions < len(fields) {
-		options = fields[end+mountInfoOptions]
+		source, options = unescapeMountInfo(fields[end+mountInfoSource]), fields[end+mountInfoOptions]
 	}
-	kind, served := linuxKind(fstype, options, backed)
-	return mountInfoLine{
-		id:     id,
-		parent: parent,
-		mount: mount{
-			point:  unescapeMountInfo(fields[mountInfoPoint]),
-			fstype: fstype,
-			shows:  unescapeMountInfo(fields[mountInfoRoot]),
-			fsid:   high<<deviceBits | low,
-			kind:   kind,
-			served: served,
-		},
-	}, nil
+	m := mount{
+		point:  unescapeMountInfo(fields[mountInfoPoint]),
+		fstype: fstype,
+		shows:  unescapeMountInfo(fields[mountInfoRoot]),
+		source: source,
+		fsid:   high<<deviceBits | low,
+	}
+	m.kind, m.served = linuxKind(fstype, options, backed)
+	switch {
+	case m.kind == mountNetwork:
+		m.serves, m.protection = linuxServer(fstype, options), statedProtection(options)
+	case fstype == overlayType:
+		m.layers, m.layersUnread = overlayLayers(m.point, options)
+	}
+	return mountInfoLine{id: id, parent: parent, mount: m}, nil
 }
 
 // unescapeMountInfo restores the characters the kernel writes as a backslash

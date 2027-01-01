@@ -57,7 +57,7 @@ func NewSSHChecker(osCtx registry.OSContext, listeners ListenersFunc) *WindowsSS
 func (s *WindowsSSHChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(s.checkIdentity)
 	platform := sshdPlatformFor(s.osCtx)
-	configured := append(platform.directives(), ruleSSHDNoConfig, platform.pathControlled)
+	configured := slices.Concat(platform.directives(), []registry.FindingKey{ruleSSHDNoConfig}, platform.paths.keys())
 	server := append(configured[:len(configured):len(configured)], ruleSSHDNotRunning)
 
 	present, err := s.reportSSHDPresence(r)
