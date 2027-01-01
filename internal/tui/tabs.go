@@ -91,16 +91,13 @@ type (
 
 	// Filter is a group of options the left pane narrows a tab's records
 	// by: its name, its options in the order shown, and the option the tab
-	// opens on. An option named All admits every record. Spares names a band
-	// whose records the filter does not narrow, so they stay listed
-	// whichever option is chosen. Tones gives the options that carry a
+	// opens on. An option named All admits every record. Tones gives the options that carry a
 	// meaning, such as a severity, the tone the option's first word is drawn
 	// in.
 	Filter struct {
 		Name    string
 		Options []string
 		Start   string
-		Spares  string
 		Tones   map[string]tone.Tone
 	}
 
@@ -240,15 +237,13 @@ type (
 	// filterGroup is a group of filter options as the left pane draws and
 	// walks it: its name, its options and the label each is shown with,
 	// which is chosen, how many records of the whole tab fall under each
-	// option, or none where the tab does not count them, and the band whose
-	// records it does not narrow.
+	// option, or none where the tab does not count them.
 	filterGroup struct {
 		name    string
 		options []string
 		labels  []string
 		chosen  int
 		counts  []int
-		spares  string
 		tones   map[string]tone.Tone
 	}
 )
@@ -335,7 +330,7 @@ func newRecordPane(tab Tab) *recordPane {
 		}
 	}
 	for at, f := range tab.Filters {
-		g := &filterGroup{name: f.Name, options: f.Options, labels: f.Options, counts: make([]int, len(f.Options)), spares: f.Spares, tones: f.Tones}
+		g := &filterGroup{name: f.Name, options: f.Options, labels: f.Options, counts: make([]int, len(f.Options)), tones: f.Tones}
 		g.chosen = max(slices.Index(f.Options, f.Start), 0)
 		for i, option := range f.Options {
 			for _, r := range tab.Records {
@@ -415,13 +410,10 @@ func (p *recordPane) kept(index int) [][]string {
 }
 
 // admits reports whether record i falls under the option chosen in each of
-// the pane's filters that narrows its band.
+// the pane's filters.
 func (p *recordPane) admits(i int) bool {
 	record := p.tab.Records[i]
 	for at, g := range p.groups {
-		if g.spares != "" && record.Band == g.spares {
-			continue
-		}
 		if option := g.option(); option != "" && (at >= len(record.Filters) || !slices.Contains(record.Filters[at], option)) {
 			return false
 		}

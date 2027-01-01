@@ -58,7 +58,7 @@ func (t Tab) safe() Tab {
 }
 
 func (f Filter) safe() Filter {
-	f.Name, f.Start, f.Spares = render.HostText(f.Name), render.HostText(f.Start), render.HostText(f.Spares)
+	f.Name, f.Start = render.HostText(f.Name), render.HostText(f.Start)
 	f.Options = safeNames(f.Options)
 	if f.Tones != nil {
 		tones := make(map[string]tone.Tone, len(f.Tones))

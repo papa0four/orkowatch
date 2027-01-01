@@ -158,7 +158,7 @@ func field(r tui.Record, label string) string {
 
 // The tab lists each vulnerability of each package in the match's order, the
 // most severe first, then not matched; each record falls under its status and its
-// records' severity label; it opens on those with a fix available; and its
+// records' severity label; it opens on all; and its
 // detail gives the package, what was built from it, the versions, the scores
 // as the records give them, the records, and the dataset.
 func TestVulnerabilitiesTab(t *testing.T) {
@@ -179,7 +179,7 @@ func TestVulnerabilitiesTab(t *testing.T) {
 	if !slices.Equal(rows, want) {
 		t.Errorf("rows\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(want, "\n"))
 	}
-	if len(tab.Filters) != 2 || tab.Filters[0].Start != vulnmatch.StatusFixAvailable ||
+	if len(tab.Filters) != 2 || tab.Filters[0].Start != tui.All ||
 		!slices.Equal(tab.Filters[0].Options, []string{tui.All, "fix available", "unfixed", "not matched"}) ||
 		!slices.Equal(tab.Filters[1].Options, []string{tui.All, "high", "low", "none stated"}) {
 		t.Errorf("filters %+v", tab.Filters)
@@ -227,11 +227,11 @@ func TestVulnerabilitiesTabSystem(t *testing.T) {
 	}
 }
 
-// With the catalog read, the vulnerabilities it lists come first under their
-// own band, the most severe first and whether fixed or not, marked on the row
-// with the entry and the catalog in the detail; the rest follow under theirs;
-// and the tab filters by it. With the catalog not read there
-// are no bands and no filter, and the detail says why.
+// With the catalog read, the vulnerabilities it lists come first in a band of
+// their own, the most severe first and whether fixed or not, marked on the row
+// with the entry and the catalog in the detail; the rest follow in theirs;
+// and the tab filters by it. With the catalog not read there is no band of
+// what it lists and no filter, and the detail says why.
 func TestVulnerabilitiesTabKnownExploited(t *testing.T) {
 	v := matchedView()
 	v.Packages[1].Vulnerabilities[0].KnownExploited = &kev.Entry{Added: "2026-11-20", Due: "2026-12-11", Ransomware: "Known"}
@@ -244,10 +244,10 @@ func TestVulnerabilitiesTabKnownExploited(t *testing.T) {
 		rows = append(rows, r.Band+" | "+r.Title+" | "+r.Subtitle.String()+" | "+r.Filters[2][0])
 	}
 	want := []string{
-		"known exploited | CVE-2026-1  openssl | exploited  Important  fix 3.0.2-2 | known exploited",
-		"known exploited | CVE-2026-3  bash | exploited  unfixed | known exploited",
-		"not in the catalog | CVE-2026-2  openssl | low  unfixed | not in the catalog",
-		"not in the catalog | CVE-2026-4  nodejs | not matched | not in the catalog",
+		"known exploited, confirmed | CVE-2026-1  openssl | exploited  Important  fix 3.0.2-2 | known exploited",
+		"known exploited, confirmed | CVE-2026-3  bash | exploited  unfixed | known exploited",
+		"confirmed | CVE-2026-2  openssl | low  unfixed | not in the catalog",
+		"undetermined | CVE-2026-4  nodejs | not matched | not in the catalog",
 	}
 	if !slices.Equal(rows, want) {
 		t.Errorf("rows\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(want, "\n"))
@@ -255,9 +255,8 @@ func TestVulnerabilitiesTabKnownExploited(t *testing.T) {
 	if len(tab.Filters) != 3 || !slices.Equal(tab.Filters[2].Options, []string{tui.All, "known exploited", "not in the catalog"}) || tab.Filters[2].Start != tui.All {
 		t.Errorf("filters %+v", tab.Filters)
 	}
-	if tab.Alert != "known exploited" || tab.Filters[0].Spares != "known exploited" || tab.Filters[1].Spares != "" || tab.Filters[2].Spares != "" {
-		t.Errorf("the tab sets apart %q, and its filters spare %q, %q, %q; want the status filter alone to spare the known exploited",
-			tab.Alert, tab.Filters[0].Spares, tab.Filters[1].Spares, tab.Filters[2].Spares)
+	if tab.Alert != "known exploited, confirmed" {
+		t.Errorf("the tab sets apart %q", tab.Alert)
 	}
 	if got := field(tab.Records[0], "known to be exploited"); got != "added to the catalog 2026-11-20\ndue date 2026-12-11\nransomware use Known" {
 		t.Errorf("the entry reads %q", got)
@@ -269,7 +268,7 @@ func TestVulnerabilitiesTabKnownExploited(t *testing.T) {
 	v = matchedView()
 	v.KnownExploited = &dataset.Use{Provenance: dataset.Provenance{ID: "kev"}, NotDone: "kev is not held"}
 	tab = vulnerabilitiesTab(v)
-	if len(tab.Filters) != 2 || tab.Records[0].Band != "" || tab.Alert != "" || tab.Filters[0].Spares != "" || field(tab.Records[0], "known exploitation") != "not read: kev is not held" {
+	if len(tab.Filters) != 2 || tab.Records[0].Band != "confirmed" || tab.Alert != "" || field(tab.Records[0], "known exploitation") != "not read: kev is not held" {
 		t.Errorf("with the catalog not read: filters %+v, band %q, detail %q", tab.Filters, tab.Records[0].Band, field(tab.Records[0], "known exploitation"))
 	}
 }
@@ -290,10 +289,10 @@ func TestVulnerabilitiesTabStatedExploited(t *testing.T) {
 		rows = append(rows, r.Band+" | "+r.Title+" | "+r.Subtitle.String()+" | "+r.Filters[len(r.Filters)-1][0]+" | "+field(r, "stated as exploited by"))
 	}
 	want := []string{
-		" | CVE-2026-1  openssl | Important  fix 3.0.2-2 | not stated | ",
-		" | CVE-2026-2  openssl | low  unfixed | stated by its publisher | Microsoft\nAnother",
-		" | CVE-2026-3  bash | unfixed | not stated | ",
-		" | CVE-2026-4  nodejs | not matched | not stated | ",
+		"confirmed | CVE-2026-1  openssl | Important  fix 3.0.2-2 | not stated | ",
+		"confirmed | CVE-2026-2  openssl | low  unfixed | stated by its publisher | Microsoft\nAnother",
+		"confirmed | CVE-2026-3  bash | unfixed | not stated | ",
+		"undetermined | CVE-2026-4  nodejs | not matched | not stated | ",
 	}
 	if !slices.Equal(rows, want) {
 		t.Errorf("rows\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(want, "\n"))
@@ -309,7 +308,7 @@ func TestVulnerabilitiesTabStatedExploited(t *testing.T) {
 	v.Packages[1].Vulnerabilities[0].KnownExploited = &kev.Entry{Added: "2026-11-20", Due: "2026-12-11", Ransomware: "Known"}
 	v.KnownExploited = &dataset.Use{Provenance: dataset.Provenance{ID: "kev"}}
 	tab = vulnerabilitiesTab(v)
-	if len(tab.Filters) != 4 || tab.Filters[2].Name != "known exploitation" || tab.Filters[3].Name != "stated exploitation" || tab.Alert != "known exploited" {
+	if len(tab.Filters) != 4 || tab.Filters[2].Name != "known exploitation" || tab.Filters[3].Name != "stated exploitation" || tab.Alert != "known exploited, confirmed" {
 		t.Fatalf("with the catalog read: filters %+v, alert %q", tab.Filters, tab.Alert)
 	}
 	for _, r := range tab.Records {
@@ -318,9 +317,9 @@ func TestVulnerabilitiesTabStatedExploited(t *testing.T) {
 		}
 		known, stated := r.Filters[2][0], r.Filters[3][0]
 		switch {
-		case strings.HasPrefix(r.Title, "CVE-2026-1 ") && (known != "known exploited" || stated != "not stated" || r.Band != "known exploited" || !strings.HasPrefix(r.Subtitle.String(), "exploited")):
+		case strings.HasPrefix(r.Title, "CVE-2026-1 ") && (known != "known exploited" || stated != "not stated" || r.Band != "known exploited, confirmed" || !strings.HasPrefix(r.Subtitle.String(), "exploited")):
 			t.Errorf("the catalog's: %q, %q, band %q, %q", known, stated, r.Band, r.Subtitle.String())
-		case strings.HasPrefix(r.Title, "CVE-2026-2 ") && (known != "not in the catalog" || stated != "stated by its publisher" || r.Band != "not in the catalog" || strings.Contains(r.Subtitle.String(), "exploited")):
+		case strings.HasPrefix(r.Title, "CVE-2026-2 ") && (known != "not in the catalog" || stated != "stated by its publisher" || r.Band != "confirmed" || strings.Contains(r.Subtitle.String(), "exploited")):
 			t.Errorf("the publisher's: %q, %q, band %q, %q", known, stated, r.Band, r.Subtitle.String())
 		}
 	}
@@ -440,15 +439,8 @@ func TestVulnerabilitiesTabDetailed(t *testing.T) {
 	}
 }
 
-// With nothing fixable the tab opens on all; with no match made, or one that
-// found nothing, it says so.
-func TestVulnerabilitiesTabOpensAndNotes(t *testing.T) {
-	v := matchedView()
-	v.Packages = v.Packages[:1]
-	v.Counts.FixAvailable = 0
-	if tab := vulnerabilitiesTab(v); tab.Filters[0].Start != tui.All {
-		t.Errorf("with nothing fixable the tab opens on %q", tab.Filters[0].Start)
-	}
+// With no match made, or one that found nothing, the tab says so.
+func TestVulnerabilitiesTabNotes(t *testing.T) {
 	tab := vulnerabilitiesTab(vulnmatch.View{Use: dataset.Use{NotDone: "osv-ubuntu is not held; fetch it with owatch data refresh"}})
 	if tab.Note != "Matching was not done: osv-ubuntu is not held; fetch it with owatch data refresh" || len(tab.Records) != 0 {
 		t.Errorf("a match not made: %+v", tab)
@@ -571,21 +563,74 @@ func TestVulnerabilitiesTabUnversioned(t *testing.T) {
 	}
 }
 
-// A match that names a package at no version filters by that status, and the
-// package's summary counts it.
-func TestVulnerabilitiesTabNoVersion(t *testing.T) {
+// A vulnerability whose source names the package at no version is unconfirmed:
+// the tab filters by that status, the package's summary counts it, and its
+// record says what the status means.
+func TestVulnerabilitiesTabUnconfirmed(t *testing.T) {
 	v := matchedView()
 	v.Packages = append(v.Packages, vulnmatch.PackageMatches{Package: "Kite Atlas", Installed: "1.4.0", Vulnerabilities: []vulnmatch.Vulnerability{
-		{ID: "CVE-2026-5", Status: vulnmatch.StatusNoVersion, Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"CVE-2026-5"}},
-		{ID: "CVE-2026-6", Status: vulnmatch.StatusNoVersion, Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"CVE-2026-6"}},
+		{ID: "CVE-2026-5", Status: vulnmatch.StatusUnconfirmed, Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"CVE-2026-5"}},
+		{ID: "CVE-2026-6", Status: vulnmatch.StatusUnconfirmed, Severity: vulnmatch.Severity{Level: vulnmatch.LevelNone}, Records: []string{"CVE-2026-6"}},
 	}})
-	v.Counts.NoVersion, v.Counts.PackagesWithNoVersion = 2, 1
+	v.Counts.Unconfirmed, v.Counts.PackagesWithUnconfirmed = 2, 1
 	tab := vulnerabilitiesTab(v)
-	if !slices.Equal(tab.Filters[0].Options, []string{tui.All, "fix available", "unfixed", "no affected version stated", "not matched"}) {
+	if !slices.Equal(tab.Filters[0].Options, []string{tui.All, "fix available", "unfixed", "unconfirmed", "not matched"}) {
 		t.Errorf("status options %q", tab.Filters[0].Options)
 	}
-	if got := packageSummary(v.Packages[len(v.Packages)-1]).String(); got != "2 with no affected version stated" {
+	if got := packageSummary(v.Packages[len(v.Packages)-1]).String(); got != "2 unconfirmed" {
 		t.Errorf("the package's summary is %q", got)
+	}
+	at := slices.IndexFunc(tab.Records, func(r tui.Record) bool { return r.Title == "CVE-2026-5  Kite Atlas" })
+	if at < 0 {
+		t.Fatal("the tab lists no CVE-2026-5")
+	}
+	want := "unconfirmed: product named, no version given\n" +
+		"the source names the product and gives no version range, which does not say whether the version installed is affected; see the vendor's advisory for the versions"
+	if got := field(tab.Records[at], "status"); got != want {
+		t.Errorf("the status reads %q, want %q", got, want)
+	}
+	if got := tab.Records[at].Subtitle.String(); got != "unconfirmed" {
+		t.Errorf("the row reads %q", got)
+	}
+}
+
+// The list is in a band for each certainty, whatever the severity, those the
+// catalog lists first and each certainty of them apart; the confirmed of
+// those alone are drawn as the alert, and an unconfirmed one keeps its mark.
+func TestVulnerabilitiesTabBandsByCertainty(t *testing.T) {
+	critical := vulnmatch.Severity{Label: "critical", Level: vulnmatch.LevelCritical, Basis: "CVSS v3.1 base 9.8"}
+	low := vulnmatch.Severity{Label: "low", Level: vulnmatch.LevelLow, Basis: "CVSS v3.1 base 3.1"}
+	listed := &kev.Entry{Added: "2026-11-20", Due: "2026-12-11", Ransomware: "Known"}
+	v := vulnmatch.View{Use: dataset.Use{Provenance: dataset.Provenance{ID: "nvd-applications"}},
+		Packages: []vulnmatch.PackageMatches{{Package: "Kite Atlas", Installed: "1.4.0", Vulnerabilities: []vulnmatch.Vulnerability{
+			{ID: "CVE-2026-1", Status: vulnmatch.StatusUnconfirmed, Severity: critical, KnownExploited: listed},
+			{ID: "CVE-2026-2", Status: vulnmatch.StatusTracked, Severity: critical, KnownExploited: listed},
+			{ID: "CVE-2026-3", Status: vulnmatch.StatusUnfixed, Severity: low, KnownExploited: listed},
+			{ID: "CVE-2026-4", Status: vulnmatch.StatusUnversioned, Severity: critical},
+			{ID: "CVE-2026-5", Status: vulnmatch.StatusUnconfirmed, Severity: critical},
+			{ID: "CVE-2026-6", Status: vulnmatch.StatusFixAvailable, Fixed: "2", Severity: low},
+		}}},
+		NotMatched: []vulnmatch.NotMatched{{ID: "CVE-2026-7", Package: "Kite Atlas", Installed: "1.4.0", Reason: "x"}}}
+	v.KnownExploited = &dataset.Use{Provenance: dataset.Provenance{ID: "kev"}}
+	tab := vulnerabilitiesTab(v)
+	var rows []string
+	for _, r := range tab.Records {
+		rows = append(rows, r.Band+" | "+r.Title+" | "+r.Subtitle.String())
+	}
+	want := []string{
+		"known exploited, confirmed | CVE-2026-3  Kite Atlas | exploited  low  unfixed",
+		"known exploited, unconfirmed: product named, no version given | CVE-2026-1  Kite Atlas | exploited  critical  unconfirmed",
+		"known exploited, undetermined | CVE-2026-2  Kite Atlas | exploited  critical  tracking bug open",
+		"confirmed | CVE-2026-6  Kite Atlas | low  fix 2",
+		"unconfirmed: product named, no version given | CVE-2026-5  Kite Atlas | critical  unconfirmed",
+		"undetermined | CVE-2026-4  Kite Atlas | critical  no fixed version stated",
+		"undetermined | CVE-2026-7  Kite Atlas | not matched",
+	}
+	if !slices.Equal(rows, want) {
+		t.Errorf("rows\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(want, "\n"))
+	}
+	if tab.Alert != tab.Records[0].Band {
+		t.Errorf("the tab sets apart %q", tab.Alert)
 	}
 }
 

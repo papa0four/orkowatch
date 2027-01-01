@@ -86,12 +86,11 @@ func (t Tab) keys() (map[string]bool, error) {
 }
 
 // hides names a filter of the tab that shows the record under none of its
-// options: one that neither spares the record's band nor has the option that
-// admits every record nor an option the record falls under.
+// options: one that has neither the option that admits every record nor an
+// option the record falls under.
 func (t Tab) hides(record Record) (string, bool) {
 	for at, f := range t.Filters {
-		spared := f.Spares != "" && record.Band == f.Spares
-		if spared || slices.Contains(f.Options, All) {
+		if slices.Contains(f.Options, All) {
 			continue
 		}
 		if at >= len(record.Filters) || !slices.ContainsFunc(record.Filters[at], func(o string) bool { return slices.Contains(f.Options, o) }) {
@@ -234,9 +233,8 @@ func (p *recordPane) step(by int) bool {
 func (p *recordPane) admit(record int) {
 	r := p.tab.Records[record]
 	for at, g := range p.groups {
-		spared := g.spares != "" && r.Band == g.spares
 		option := g.option()
-		if spared || option == "" || (at < len(r.Filters) && slices.Contains(r.Filters[at], option)) {
+		if option == "" || (at < len(r.Filters) && slices.Contains(r.Filters[at], option)) {
 			continue
 		}
 		to := slices.Index(g.options, All)

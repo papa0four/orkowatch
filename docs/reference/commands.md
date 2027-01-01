@@ -250,8 +250,8 @@ applications, not packages; the JSON and YAML keys are the same on every system.
   (`applications_not_mapped`); this does not say it has no vulnerability.
 - An application that is the system's own, as Apple's are on macOS, is counted
   (`counts.applications_of_system`) and judged as the system.
-- A CVE that names a product at no version is shown with the application as "no
-  affected version stated" and is not counted as affected.
+- A CVE that names a product at no version is shown with the application as
+  `unconfirmed` and is not counted as affected.
 - A CVE that names a product only on other systems, as Linux for a Windows host, is not
   matched. One that names it only on other releases of the host's system is matched
   where the installed version is in the range it states, and its detail then lists the
@@ -337,7 +337,7 @@ For each CVE and package:
 | Unfixed | The installed version is in an affected range and no record gives a fixed version |
 | Tracking bug open | A tracking bug tracks the vulnerability against the package's source, and no record gives a fix the installed version is below or has reached; the bug does not say the package is affected |
 | No fixed version stated | The source names an update that fixes the vulnerability and no build the host's can be compared with, as a hotpatch or a servicing stack update; this does not say whether it is installed |
-| No affected version stated | A record names the package or application for the vulnerability at no version; this does not say the installed version is affected |
+| Unconfirmed | A record names the package or application for the vulnerability and gives no version range; this does not say whether the installed version is affected, and the vendor's advisory is where to look for the versions |
 | Not matched | The versions cannot be compared, or the package is a module build and its records give fixes without saying which module stream each is for: one such fix whose range holds the build where a source's records each state a range, as Oracle Linux's, Fedora's, VuXML's, and NVD's of applications do, elsewhere two or more |
 | Not covered | No record names the package; this is not a statement that it is clean |
 
@@ -390,7 +390,9 @@ the date added and the ransomware use; the results browser and the JSON and YAML
 reports give the due date as well. A vulnerability
 exploited now outranks its score, so those known to be exploited come first,
 whether fixed or not, then the rest. Every report and the results browser list
-vulnerabilities by one rule: known exploited first, then the most severe, then the
+vulnerabilities by one rule: known exploited first, then the confirmed, whose
+installed version is in a range a record gives, ahead of the unconfirmed, and those ahead
+of the undetermined, which have only a tracking bug open or a fix with no version stated, then the most severe, then the
 highest EPSS score, one with no score after those with one, then a fix available
 ahead of the unfixed, then the identifier. A vulnerability a publisher of
 its own records states is exploited is shown as that publisher's statement, apart from the
@@ -437,7 +439,7 @@ list holds the same statement in the same words, it is shown once, as Red Hat's.
 The text report gives the counts, the EPSS scores file read and its attribution or
 why it was not read, each dataset read for detail and its attribution or why it was
 not read, each listed vulnerability's detail under it, every vulnerability known to be exploited in a block of its own
-under the catalog's data and attribution, those a publisher states are exploited
+under the catalog's data and attribution, the confirmed, the unconfirmed, and the undetermined each under a heading, those a publisher states are exploited
 under a heading of their own with who states each, every other vulnerability with a fix
 available, each line led by its severity and, when the scores were read, its EPSS
 score or a dash where the file gives none, those whose fix needs a subscription,
@@ -452,7 +454,7 @@ count, and what the fix needs where it needs anything,
 in the source's own words where its records give them, as Ubuntu's do, and
 otherwise the products it is published for, and the unfixed counted by package,
 since a release can carry thousands, then the tracking bugs open, those with no fixed
-version stated, those with no affected version stated, and what was not matched; the
+version stated, the unconfirmed counted by package, and what was not matched; the
 JSON and YAML reports hold every match under `vulnerabilities.packages`, each affected
 package once with its installed version and the binaries built from it, and its
 vulnerabilities under it, those known to be exploited first, with their status,
@@ -481,7 +483,7 @@ detail, as the CVE list (`cve-list`), state any, what they state held together a
 `known_exploited`, the catalog's count, `stated_exploited`, the count of those a publisher states are
 exploited, where there are any, and `fix_needs_subscription`, `fix_terms_not_stated`, `fix_upstream`,
 and `fix_not_released`, each
-beside the packages it is in, where the match holds any), `known_exploited_data`, the catalog read or why it was not,
+beside the packages it is in, where the match holds any, as `unconfirmed` is), `unconfirmed_means`, what the status `unconfirmed` says, where the match holds any, `known_exploited_data`, the catalog read or why it was not,
 `exploit_prediction_data`, the scores file read or why it was not, and `detail_data`, each dataset
 read for detail or why it was not. The section names the dataset it was matched
 against with the keys `owatch data status` uses: `id`, `version` (the release its

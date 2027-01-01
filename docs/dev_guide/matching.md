@@ -279,7 +279,11 @@ descriptions and detail, the scores and ratings, and the fixes by their `Terms`.
 | `unfixed` | Affected, and no fix above the version |
 | `tracking bug open` | The claim `Tracks` |
 | `no fixed version stated` | The claim `FixUnversioned` |
-| `no affected version stated` | The claim `NoVersion` |
+| `unconfirmed` | The claim `NoVersion` |
+
+`Vulnerability.Certainty` places each status: the fixes and `unfixed` are `Confirmed`,
+`unconfirmed` is `Unconfirmed`, and any other, a status it does not name among them, is
+`Undetermined`. `Certainty.Heading` is the heading every view gives each.
 
 Each advisory lists the products its fixes are published for as `ProductFix` values,
 with what each needs. The release's own stream is named among them only beside a product
@@ -301,7 +305,7 @@ what another does. A vulnerability neither places is `none stated`. `Places` is 
 places in order, and `Worse` compares two by their place.
 
 `vulnerabilityOrder` is the one order every view lists vulnerabilities in: known
-exploited first, then by place, then by exploit prediction score from the highest with
+exploited first, then by certainty, then by place, then by exploit prediction score from the highest with
 the unscored last, then by status in the order of the table above, then by identifier.
 
 ## The view
@@ -353,7 +357,7 @@ Each records the use even where the dataset was not read, so the view says why.
 packages not judged, and the counts. It lists one a line the vulnerabilities known or
 stated to be exploited, those with a fix available, the tracking bugs, and those with no
 fixed version stated; it counts by package those that are unfixed, whose fix the host's
-updates do not install, or that state no affected version, since a release can carry
+updates do not install, or that are unconfirmed, since a release can carry
 thousands. Pairs not matched follow, then the snaps and the match of each release's
 packages. A kernel installed and not running is counted, on its system's line and in the
 totals, and its vulnerabilities are left out of every list. Text read from the host goes
@@ -541,8 +545,8 @@ versions, a corpus of its answers goes under `testdata` with an entry in the tes
 `schemes`, as seven of the orders have; the others are tested by tables of their own.
 
 A new status is a constant in `view.go` with its place in `statusOrder`, its case in
-`Tally`, its counts, and its lines in `WriteText`; a test fails for a status without a
-place in the order or a field of its own in `Tally`. One that comes of a fix's terms is
+`Certainty` and in `Tally`, its counts, and its lines in `WriteText`; a test fails for a status without a
+place in the order, a field of its own in `Tally`, or the certainty of its kind. One that comes of a fix's terms is
 also a `Terms` value with its entry in `fixStatuses`, its words in `needsOf`, and its
 cases in `needRank` and `needText`. One that comes of a claim is a `Claim` value with
 its place in `claimStatuses`.
@@ -585,7 +589,7 @@ its place in `claimStatuses`.
 | `apptie/apptie_test.go` | Each rule of tying by a case named for it, the system's own, the version a name states, and the products a name answers to |
 | `vulnmatch/match_test.go` | `judge` over every kind of bound, system units, matching by source, module builds and streams, fixes by their terms and products, both ways of combining, tracking bugs and unversioned fixes, markings, kernels and the newer one installed, descriptions, the marking methods, the one order, each status counted apart, the claims ranked, units of one name listed in one order, and the text |
 | `vulnmatch/severity_test.go` | A severity from a distribution's word, a v3, v4, or v2.0 vector, each scale apart, and the places |
-| `vulnmatch/application_test.go` | Applications tied to vendors' products, held once, compared by the version a name states, the status of no affected version, and why an entry has no match |
+| `vulnmatch/application_test.go` | Applications tied to vendors' products, held once, compared by the version a name states, the unconfirmed, and why an entry has no match |
 | `vulnmatch/snapfiles_test.go`, `associated_test.go` | The package of a file inside a snap and which copy installs it, and what an association states of a match |
 | `matching/matching_test.go` | A match held and not done for each reason, a match not made stating no packages not judged, the sources and reads of each kind of host, the fallback between managers, every kernel's unit and reason, applications beside the Windows build and the macOS release, FreeBSD's base, WSL, and a container's host kernel |
 | `matching/inventory_test.go` | The inventory read once and divided, and a failed read not tried again |

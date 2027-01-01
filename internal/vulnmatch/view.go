@@ -62,12 +62,64 @@ const (
 	// affects or clears: it says a fix exists, not whether it is installed.
 	StatusUnversioned = "no fixed version stated"
 
-	// StatusNoVersion is a package its records name for the vulnerability
+	// StatusUnconfirmed is a package its records name for the vulnerability
 	// with no version of it stated, which no other record affects or
 	// clears: it says the source names the package, not that the version
 	// installed is affected.
-	StatusNoVersion = "no affected version stated"
+	StatusUnconfirmed = "unconfirmed"
 )
+
+// unconfirmedMeans is what every view states of the unconfirmed.
+const unconfirmedMeans = "the source names the product and gives no version range, which does not say whether the version installed is affected; see the vendor's advisory for the versions"
+
+// Certainty is what a vulnerability's status says of the version installed,
+// the surest first, which is the order every view lists them in.
+type Certainty int
+
+const (
+	// Confirmed is a version a record's range holds.
+	Confirmed Certainty = iota
+
+	// Unconfirmed is a product named at no version.
+	Unconfirmed
+
+	// Undetermined is a pair whose records do not settle whether the
+	// version is affected: one with a tracking bug alone, one with a fix of
+	// no stated version, and one that could not be matched.
+	Undetermined
+)
+
+// Heading names c as every view heads the vulnerabilities of it.
+func (c Certainty) Heading() string {
+	switch c {
+	case Confirmed:
+		return "confirmed"
+	case Unconfirmed:
+		return StatusUnconfirmed + ": product named, no version given"
+	}
+	return "undetermined"
+}
+
+// Certainty is what found's status says of the version installed. A status
+// not known to say the version is affected is not taken to.
+func (found Vulnerability) Certainty() Certainty {
+	switch found.Status {
+	case StatusFixAvailable, StatusFixSubscription, StatusFixUnstated, StatusFixUpstream, StatusFixNotReleased, StatusUnfixed:
+		return Confirmed
+	case StatusUnconfirmed:
+		return Unconfirmed
+	}
+	return Undetermined
+}
+
+// StatusText is found's status as its record states it, with what it means
+// where its word alone does not say.
+func (found Vulnerability) StatusText() string {
+	if c := found.Certainty(); c == Unconfirmed {
+		return c.Heading() + "\n" + unconfirmedMeans
+	}
+	return found.Status
+}
 
 // View is the serializable projection of a match of a host's packages: the
 // dataset it was made against, or why none was made, then every affected
@@ -118,6 +170,10 @@ type View struct {
 	Counts     Counts           `json:"counts" yaml:"counts"`
 	Packages   []PackageMatches `json:"packages" yaml:"packages"`
 	NotMatched []NotMatched     `json:"not_matched,omitempty" yaml:"not_matched,omitempty"`
+
+	// UnconfirmedMeans is what the status of the unconfirmed says, stated
+	// once for all of them where there are any.
+	UnconfirmedMeans string `json:"unconfirmed_means,omitempty" yaml:"unconfirmed_means,omitempty"`
 
 	// Snaps is each installed revision of a snap with what was judged of
 	// the packages inside it, or why nothing was, and Carried the match of
@@ -220,8 +276,8 @@ type Counts struct {
 	FixNotReleased              int `json:"fix_not_released,omitempty" yaml:"fix_not_released,omitempty"`
 	PackagesWithFixNotReleased  int `json:"packages_with_fix_not_released,omitempty" yaml:"packages_with_fix_not_released,omitempty"`
 
-	NoVersion             int `json:"no_affected_version_stated,omitempty" yaml:"no_affected_version_stated,omitempty"`
-	PackagesWithNoVersion int `json:"packages_with_no_affected_version_stated,omitempty" yaml:"packages_with_no_affected_version_stated,omitempty"`
+	Unconfirmed             int `json:"unconfirmed,omitempty" yaml:"unconfirmed,omitempty"`
+	PackagesWithUnconfirmed int `json:"packages_with_unconfirmed,omitempty" yaml:"packages_with_unconfirmed,omitempty"`
 
 	OfSystem int `json:"applications_of_system,omitempty" yaml:"applications_of_system,omitempty"`
 }
@@ -843,7 +899,8 @@ type NotMatched struct {
 	Reason    string    `json:"reason" yaml:"reason"`
 }
 
-// count fills the counts from what the view holds. The vulnerability totals
+// count fills the counts from what the view holds, and what the unconfirmed
+// are where it holds any. The vulnerability totals
 // count the host's system's; the package counts do not.
 func (v *View) count() {
 	v.Counts = Counts{Packages: v.Installed, NotCovered: v.NotCovered, NotMatched: len(v.NotMatched), OfSystem: v.OfSystem}
@@ -857,7 +914,7 @@ func (v *View) count() {
 		v.Counts.Unfixed += c.Unfixed
 		v.Counts.Tracked += c.Tracked
 		v.Counts.Unversioned += c.Unversioned
-		v.Counts.NoVersion += c.NoVersion
+		v.Counts.Unconfirmed += c.Unconfirmed
 		v.Counts.KnownExploited += c.Known
 		v.Counts.StatedExploited += c.Stated
 		if pkg.System {
@@ -875,24 +932,29 @@ func (v *View) count() {
 			{c.Unfixed, &v.Counts.PackagesWithUnfixed},
 			{c.Tracked, &v.Counts.PackagesWithTracked},
 			{c.Unversioned, &v.Counts.PackagesWithUnversioned},
-			{c.NoVersion, &v.Counts.PackagesWithNoVersion},
+			{c.Unconfirmed, &v.Counts.PackagesWithUnconfirmed},
 		} {
 			if with.count > 0 {
 				*with.packages++
 			}
 		}
 	}
+	v.UnconfirmedMeans = ""
+	if v.Counts.Unconfirmed > 0 {
+		v.UnconfirmedMeans = unconfirmedMeans
+	}
 }
 
 // Tally is how many of a package's vulnerabilities have a fix available, a
 // fix that needs a subscription, a fix whose terms are not stated, a fix
 // published upstream, or a fix not released for the host's edition, are
-// unfixed, have a tracking bug open, or have a fix with no version stated,
+// unfixed, have a tracking bug open, have a fix with no version stated, or
+// are unconfirmed,
 // how many are known to be exploited, and how many a publisher of their
 // records states are exploited. Every view that counts a package's
 // vulnerabilities reads it, so a status is counted in one place.
 type Tally struct {
-	Fixable, Subscription, Unstated, Upstream, NotReleased, Unfixed, Tracked, Unversioned, NoVersion, Known, Stated int
+	Fixable, Subscription, Unstated, Upstream, NotReleased, Unfixed, Tracked, Unversioned, Unconfirmed, Known, Stated int
 }
 
 // Tally counts the package's vulnerabilities by their status.
@@ -920,8 +982,8 @@ func (p PackageMatches) Tally() Tally {
 			c.Tracked++
 		case StatusUnversioned:
 			c.Unversioned++
-		case StatusNoVersion:
-			c.NoVersion++
+		case StatusUnconfirmed:
+			c.Unconfirmed++
 		case StatusUnfixed:
 			c.Unfixed++
 		}
@@ -1005,7 +1067,7 @@ func writeMatch(ew *render.ErrWriter, v View, data bool) {
 	writeUnfixed(ew, lists)
 	writeListed(ew, lists, StatusTracked, "Tracking bugs open", "a bug says a vulnerability is tracked against a package, not that the package is affected", lists.Counts.Tracked)
 	writeListed(ew, lists, StatusUnversioned, "No fixed version stated", "the source names a fix and no version that carries it, which does not say whether it is installed", lists.Counts.Unversioned)
-	writeNoVersion(ew, lists)
+	writeUnconfirmed(ew, lists)
 	if len(v.NotMatched) > 0 {
 		ew.Printf("\nNot matched:\n")
 		for _, n := range v.NotMatched {
@@ -1129,7 +1191,7 @@ func (v View) SystemFound(s System) string {
 	if pkg, ok := v.foundIn(s); ok {
 		c := pkg.Tally()
 		found := append([]string{render.Count(c.Fixable, "vulnerability", "vulnerabilities") + " with a fix available"}, fixParts(c.Subscription, c.Unstated, c.Upstream, c.NotReleased)...)
-		found = append(append(found, render.Count(c.Unfixed, "unfixed", "unfixed")), claimedParts(c.Tracked, c.Unversioned, c.NoVersion)...)
+		found = append(append(found, render.Count(c.Unfixed, "unfixed", "unfixed")), claimedParts(c.Tracked, c.Unversioned, c.Unconfirmed)...)
 		return strings.Join(found, ", ")
 	}
 	return "no vulnerability matched; this does not say it has none"
@@ -1189,7 +1251,7 @@ func (v View) inLists() View {
 			lists.Counts.FixNotReleased -= c.NotReleased
 			lists.Counts.Tracked -= c.Tracked
 			lists.Counts.Unversioned -= c.Unversioned
-			lists.Counts.NoVersion -= c.NoVersion
+			lists.Counts.Unconfirmed -= c.Unconfirmed
 			lists.Counts.KnownExploited -= c.Known
 			lists.Counts.StatedExploited -= c.Stated
 			continue
@@ -1300,7 +1362,7 @@ func (v View) Summary() string {
 	}
 	c := v.Counts
 	found := append([]string{render.Count(c.FixAvailable, "vulnerability", "vulnerabilities") + " with a fix available"}, fixParts(c.FixSubscription, c.FixUnstated, c.FixUpstream, c.FixNotReleased)...)
-	found = append(append(found, render.Count(c.Unfixed, "unfixed", "unfixed")), claimedParts(c.Tracked, c.Unversioned, c.NoVersion)...)
+	found = append(append(found, render.Count(c.Unfixed, "unfixed", "unfixed")), claimedParts(c.Tracked, c.Unversioned, c.Unconfirmed)...)
 	if v.KnownExploited != nil && v.KnownExploited.NotDone == "" {
 		found = append(found, render.Count(c.KnownExploited, "known exploited", "known exploited"))
 	}
@@ -1314,7 +1376,7 @@ func (v View) Summary() string {
 // say a version is affected name, as a line of what was found states them:
 // those a tracking bug is open for, those with a fix and no version stated,
 // and those that name the unit at no version, each where there are any.
-func claimedParts(tracked, unversioned, noVersion int) []string {
+func claimedParts(tracked, unversioned, unconfirmed int) []string {
 	var parts []string
 	if tracked > 0 {
 		parts = append(parts, render.Count(tracked, "tracking bug open", "tracking bugs open"))
@@ -1322,23 +1384,23 @@ func claimedParts(tracked, unversioned, noVersion int) []string {
 	if unversioned > 0 {
 		parts = append(parts, render.Count(unversioned, "with no fixed version stated", "with no fixed version stated"))
 	}
-	if noVersion > 0 {
-		parts = append(parts, render.Count(noVersion, "with no affected version stated", "with no affected version stated"))
+	if unconfirmed > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s", unconfirmed, StatusUnconfirmed))
 	}
 	return parts
 }
 
-// writeNoVersion writes, for each package of v its records name for a
+// writeUnconfirmed writes, for each package of v its records name for a
 // vulnerability at no version, how many such vulnerabilities it has, as the
 // text report counts them and does not list them, since a source can name one
 // product so for hundreds.
-func writeNoVersion(ew *render.ErrWriter, v View) {
-	if v.Counts.NoVersion == 0 {
+func writeUnconfirmed(ew *render.ErrWriter, v View) {
+	if v.Counts.Unconfirmed == 0 {
 		return
 	}
-	ew.Printf("\nNo affected version stated, by %[1]s; the source names the %[1]s and no version of it, which does not say whether the one installed is affected:\n", v.Noun())
+	ew.Printf("\nUnconfirmed, by %s; %s:\n", v.Noun(), unconfirmedMeans)
 	for _, pkg := range v.Packages {
-		if named := pkg.Tally().NoVersion; named > 0 {
+		if named := pkg.Tally().Unconfirmed; named > 0 {
 			ew.Printf("  %s %s: %d%s\n", pkg.Package, pkg.Installed, named, inSnaps(pkg.CarriedBy))
 		}
 	}
@@ -1574,8 +1636,9 @@ func sortedMarks(counts map[Mark]int) []Mark {
 
 // writeKnownExploited writes the vulnerabilities of v the catalog of
 // known-exploited vulnerabilities lists, fixed or not, with the records that
-// name each and what they state of it, under the catalog's data and
-// attribution; that none is listed; or why the catalog was not read.
+// name each and what they state of it, those of each certainty under its
+// heading, under the catalog's data and attribution; that none is listed; or
+// why the catalog was not read.
 func writeKnownExploited(ew *render.ErrWriter, v View) {
 	catalog := v.KnownExploited
 	switch {
@@ -1591,10 +1654,15 @@ func writeKnownExploited(ew *render.ErrWriter, v View) {
 
 	ew.Printf("\n%s, by %s:\n",
 		render.Count(v.Counts.KnownExploited, "vulnerability known to be exploited", "vulnerabilities known to be exploited"), catalog.About())
+	heading := ""
 	for _, l := range v.InOrder() {
 		found := l.Vulnerability
 		if found.KnownExploited == nil {
 			break
+		}
+		if h := found.Certainty().Heading(); h != heading {
+			heading = h
+			ew.Printf("  %s:\n", heading)
 		}
 		state := found.Status
 		if found.Fixed != "" {

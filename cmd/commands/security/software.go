@@ -265,7 +265,7 @@ func matchedOptions(found vulnmatch.PackageMatches, affected bool) []string {
 // packageSummary states a package's tally, those with a fix, by what it
 // needs or that it is not released for the host's edition, those unfixed,
 // those with a tracking bug open, those with a fix and no version stated, and
-// those with no affected version stated, and names the worst severity among
+// those unconfirmed, and names the worst severity among
 // them, in its tone.
 func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 	worst := vulnmatch.Severity{Level: vulnmatch.LevelNone}
@@ -288,7 +288,7 @@ func packageSummary(found vulnmatch.PackageMatches) tui.Line {
 		{c.Unfixed, "unfixed"},
 		{c.Tracked, "with a tracking bug open"},
 		{c.Unversioned, "with no fixed version stated"},
-		{c.NoVersion, "with no affected version stated"},
+		{c.Unconfirmed, vulnmatch.StatusUnconfirmed},
 	} {
 		if part.count > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", part.count, part.word))

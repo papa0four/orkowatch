@@ -118,8 +118,8 @@ Software lists the installed packages and can be searched, and when the software
 was matched each package's row gives how many of its CVEs have a fix available, a
 fix that needs a subscription, a fix whose terms are not stated, a fix published
 upstream, or a fix not released for this edition, how many are unfixed, and how
-many have a tracking bug open, no fixed version stated, or no affected version
-stated, with the worst severity among them, its detail lists them with their
+many have a tracking bug open or no fixed version stated, and how many are
+unconfirmed, with the worst severity among them, its detail lists them with their
 weaknesses (CWE) where the detail data states them, each line a reference that
 enter opens in Vulnerabilities, and its filter chooses all, the affected packages,
 or those with a fix available; a snap's row gives those counts across the packages
@@ -127,23 +127,26 @@ inside it, and its detail lists each affected one, a reference that enter opens 
 that package's first vulnerability; Vulnerabilities, when the system or the
 software was matched, or why no match was made, lists each CVE of each affected
 package in that order, those known to be exploited first, where the catalog was
-read, in crimson with each severity in its own color, under a crimson rule that
-counts them and marked on their rows, then the rest under a rule of their own, each
-row giving, in that order, the severity, the EPSS score when the scores were read,
+read, and marked on their rows, then the rest, each part under a rule that counts them
+for the confirmed, whose installed version is in a range a record gives, for the
+unconfirmed, whose source names the product and gives no version, and for the
+undetermined, which have only a tracking bug open or a fix with no version stated or
+could not be matched; the confirmed of those known to be exploited are in crimson with
+each severity in its own color, under a crimson rule; each row giving, in that order, the severity, the EPSS score when the scores were read,
 and the fixed version, with `needs a subscription`, `terms not stated`, `upstream`,
 or `not released for this edition` after a fix the host's repositories do not
 carry, or that none is available, and `kernel` with its state for a kernel
 installed and not running and `in a snap` for a package inside a snap, and opens
-filtered to those with a fix available where the host has any: its filters choose
+on all: its filters choose
 fix available, fix needs a subscription, fix whose terms are not stated, fixed
 upstream, and fix not released for this edition where the match holds them,
-unfixed, tracking bug open, no fixed version stated, and no affected version stated
+unfixed, tracking bug open, no fixed version stated, and unconfirmed
 where the match holds them, not matched, or all, a severity, and, where the catalog
 was read, known exploited, not in the catalog, or all, and, where a publisher
 states any is exploited, stated by its publisher, not stated, or all, and, where
 the packages inside snaps were matched, what carries the package, the host or a
-snap, each option with how many fall under it, and the known exploited stay listed
-whichever status is chosen, and `/` searches within them; the detail gives the
+snap, each option with how many fall under it, each narrowing the known exploited with
+the rest, and `/` searches within them; the detail gives the
 package and what was built from it, the installed and fixed versions, the severity
 and its basis, the scores as the records give them, the catalog's entry for a CVE
 known to be exploited, the CVE's EPSS score and percentile, its detail from its own
@@ -191,10 +194,10 @@ finding's row, and its count of vulnerabilities in the color of the worst; the
 severity and `exploited` in a vulnerability's row; the level after `worst` on a
 software package's row; the options of the severity filters; the severity in a
 detail, bold in a record's heading; and, in the progress display, a finished row's
-count or result and the severity in the feed. A known-exploited row is crimson and
+count or result and the severity in the feed. A confirmed known-exploited row is crimson and
 bold, under a crimson rule, but for its severity, which keeps its own color. A
-severity the records do not state, a status of a match, and the rows outside the
-known-exploited band keep the terminal's own color. The row the cursor is on is
+severity the records do not state, a status of a match, and the rows outside that
+band keep the terminal's own color. The row the cursor is on is
 shown reversed, without color. The frame, the banner, headings, labels, the
 spinner, the progress bar, and notices of what to do, as a failed refresh in the
 browser, is drawn in colors of its own that no meaning uses. A pane's headings are

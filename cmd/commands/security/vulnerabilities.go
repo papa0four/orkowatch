@@ -16,8 +16,8 @@ import (
 )
 
 // The status filter's option for a pair that could not be judged, beside
-// those a match states, the options of the known exploitation filter, which
-// are also the bands the list is in when the catalog was read, the options
+// those a match states, the options of the known exploitation filter, the first
+// of which also opens the name of each band of those the catalog lists, the options
 // of the stated exploitation filter, in words the catalog's do not use, so a
 // publisher's statement is never read as the catalog's, and the filter by
 // what carries a package, with its option for the host's own.
@@ -38,14 +38,15 @@ func carriedBySnap(name string) string { return "snap " + name }
 // vulnerabilitiesTab is every match the view holds, the host's own and that
 // of the packages inside its snaps of each release: one record per
 // vulnerability of each affected package, then those that could not be
-// judged, in the order every view lists vulnerabilities. When the catalog of
-// known-exploited vulnerabilities was read, those it lists come first, under
-// their own heading and in the known-exploited color, listed whichever status
-// is chosen, and the tab filters by it; the rest follow under theirs, then those
-// not judged. When a publisher of a vulnerability's records states it is
+// judged, in the order every view lists vulnerabilities, in a band for each
+// certainty: those confirmed for the version installed, the unconfirmed, and
+// the undetermined, which those not judged end. When the catalog of
+// known-exploited vulnerabilities was read, those it lists come first, in
+// bands of their own, the confirmed in the known-exploited color, and the tab
+// filters by it. When a publisher of a vulnerability's records states it is
 // exploited, the tab filters by that as well, and when snaps' packages were
 // matched, by what carries the package: the host or each snap. It opens on
-// those with a fix available, or on all when none of the host's own has one,
+// all, so none known to be exploited is hidden until a filter is chosen,
 // and filters by the severity the match gives each. With no match made it says
 // why, in a first record when the snaps' packages were matched and the host's
 // own were not. A match that found nothing says so in place of the list.
@@ -62,7 +63,7 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 	}
 	place := placing{carried: len(v.Carried) > 0}
 	for _, m := range matches {
-		place.banded = place.banded || (m.KnownExploited != nil && m.KnownExploited.NotDone == "")
+		place.cataloged = place.cataloged || (m.KnownExploited != nil && m.KnownExploited.NotDone == "")
 		place.stated = place.stated || m.Counts.StatedExploited > 0
 	}
 	data := make(map[string]matchData, len(matches))
@@ -94,25 +95,20 @@ func vulnerabilitiesTab(v vulnmatch.View) tui.Tab {
 	if len(tab.Records) == 0 {
 		tab.Note = "none matched; this does not say the host has none"
 	}
-	if place.banded {
-		tab.Alert = knownExploited
+	if place.cataloged {
+		tab.Alert = bandOf(true, vulnmatch.Confirmed)
 	}
-	tab.Filters = place.filters(v.Counts.FixAvailable > 0, severities, statuses, snaps)
+	tab.Filters = place.filters(severities, statuses, snaps)
 	return tab
 }
 
 // filters are the tab's filters, in the order placed puts a record under
-// them: the status, of statuses, opening on those with a fix available when
-// fixable says the host has any and on all otherwise, and sparing the
-// catalog's band when the records are banded; the severity, of severities,
+// them, each opening on all: the status, of statuses; the severity, of severities,
 // each in its tone; and the known exploitation, the stated exploitation, and
 // what carries the package, the host or each of snaps, where the records are
 // placed by them.
-func (p placing) filters(fixable bool, severities, statuses, snaps map[string]bool) []tui.Filter {
+func (p placing) filters(severities, statuses, snaps map[string]bool) []tui.Filter {
 	status := tui.Filter{Name: "status", Options: statusOptions(statuses), Start: tui.All}
-	if fixable {
-		status.Start = vulnmatch.StatusFixAvailable
-	}
 	severity := tui.Filter{Name: "severity", Options: []string{tui.All}, Start: tui.All, Tones: map[string]tone.Tone{}}
 	for _, place := range vulnmatch.Places() {
 		if name := place.Place(); severities[name] {
@@ -120,11 +116,8 @@ func (p placing) filters(fixable bool, severities, statuses, snaps map[string]bo
 			severity.Tones[name] = tone.ForSeverity(place.Level)
 		}
 	}
-	if p.banded {
-		status.Spares = knownExploited
-	}
 	filters := []tui.Filter{status, severity}
-	if p.banded {
+	if p.cataloged {
 		filters = append(filters, tui.Filter{Name: "known exploitation", Options: []string{tui.All, knownExploited, notKnownExploited}, Start: tui.All})
 	}
 	if p.stated {
@@ -140,7 +133,7 @@ func (p placing) filters(fixable bool, severities, statuses, snaps map[string]bo
 // made, in a tab that holds the match of its snaps' packages. It is in no
 // band, so it leads the list.
 func hostNotMatched(v vulnmatch.View, place placing) tui.Record {
-	_, filters := place.placed(statusNotMatched, vulnmatch.LevelNone, false, false, []string{carriedByHost})
+	filters := place.placed(statusNotMatched, vulnmatch.LevelNone, false, false, []string{carriedByHost})
 	return tui.Record{
 		Title:    carriedByHost,
 		Subtitle: tui.Plain(statusNotMatched),
@@ -157,20 +150,20 @@ func notMatchedRecord(n vulnmatch.NotMatched, data matchData) tui.Record {
 		tui.SummaryLine{Label: "installed", Value: n.Installed},
 		tui.SummaryLine{Label: "not matched", Value: n.Reason},
 		tui.SummaryLine{Label: "matched against", Value: data.against})
-	band, filters := data.placed(statusNotMatched, vulnmatch.LevelNone, false, false, data.carriers(n.CarriedBy))
-	return tui.Record{Title: n.ID + "  " + n.Package, Subtitle: tui.Plain(statusNotMatched), Fields: fields, Band: band, Filters: filters}
+	return tui.Record{Title: n.ID + "  " + n.Package, Subtitle: tui.Plain(statusNotMatched), Fields: fields, Band: bandOf(false, vulnmatch.Undetermined),
+		Filters: data.placed(statusNotMatched, vulnmatch.LevelNone, false, false, data.carriers(n.CarriedBy))}
 }
 
 // statusOptions are the statuses the tab filters by: those every match has,
 // and each of held, the statuses its records have, that only some sources
 // give: a fix that needs a subscription, a fix whose terms are not stated, a
 // fix published upstream, a fix not released for the host's edition, an open
-// tracking bug, a fix with no version stated, and no affected version stated.
+// tracking bug, a fix with no version stated, and unconfirmed.
 func statusOptions(held map[string]bool) []string {
 	options := []string{tui.All}
 	for _, status := range []string{
 		vulnmatch.StatusFixAvailable, vulnmatch.StatusFixSubscription, vulnmatch.StatusFixUnstated, vulnmatch.StatusFixUpstream, vulnmatch.StatusFixNotReleased,
-		vulnmatch.StatusUnfixed, vulnmatch.StatusTracked, vulnmatch.StatusUnversioned, vulnmatch.StatusNoVersion,
+		vulnmatch.StatusUnfixed, vulnmatch.StatusTracked, vulnmatch.StatusUnversioned, vulnmatch.StatusUnconfirmed,
 	} {
 		if held[status] || status == vulnmatch.StatusFixAvailable || status == vulnmatch.StatusUnfixed {
 			options = append(options, status)
@@ -278,10 +271,10 @@ type matchData struct {
 }
 
 // placing is what the tab's records are placed by beside their status and
-// severity, the same for every match the tab holds: whether they are banded
-// by the catalog, whether any is stated as exploited by a publisher of its
+// severity, the same for every match the tab holds: whether the catalog was
+// read, whether any is stated as exploited by a publisher of its
 // records, and whether any is of a package inside a snap.
-type placing struct{ banded, stated, carried bool }
+type placing struct{ cataloged, stated, carried bool }
 
 // carriedFields are the fields that say a package is inside snaps: each
 // revision that carries it, by, and the release it is of. A package of the
@@ -355,8 +348,8 @@ func (data matchData) fields(found vulnmatch.Vulnerability) []tui.SummaryLine {
 }
 
 // vulnerabilityRecord is one vulnerability of an affected package as the tab
-// shows it, with data's description of the match, and in its band when the
-// records are banded. Its subtitle is in the order the tab lists by: known
+// shows it, with data's description of the match, and in its band. Its
+// subtitle is in the order the tab lists by: known
 // exploitation, severity, the EPSS score, then the status, with the known
 // exploitation and the severity in their tones, and ends by saying so when
 // the vulnerability is of a kernel installed and not running, so the list
@@ -402,7 +395,7 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 		fields = append(fields, tui.SummaryLine{Label: "installed packages built from it", Value: strings.Join(pkg.Binaries, ", ")})
 	}
 	fields = append(append(fields, tui.SummaryLine{Label: "installed", Value: pkg.Installed}), matchedAsFields(pkg)...)
-	fields = append(fields, tui.SummaryLine{Label: "status", Value: found.Status})
+	fields = append(fields, tui.SummaryLine{Label: "status", Value: found.StatusText()})
 	fields = append(fields, fixFields(pkg, found, data.view)...)
 	fields = append(fields, severityFields(found)...)
 	if len(found.Scores) > 0 {
@@ -420,8 +413,9 @@ func vulnerabilityRecord(pkg vulnmatch.PackageMatches, found vulnmatch.Vulnerabi
 			epss.Percent(p.Score), epss.Percent(p.Percentile))})
 	}
 	fields = append(append(fields, detailFields(found)...), data.fields(found)...)
-	band, filters := data.placed(found.Status, found.Severity.Place(), found.KnownExploited != nil, len(found.StatedExploitedBy) > 0, data.carriers(pkg.CarriedBy))
-	return tui.Record{Title: found.ID + "  " + pkg.Package, Subtitle: subtitle, Key: data.key(found.ID, pkg), Fields: fields, Band: band, Filters: filters,
+	known := found.KnownExploited != nil
+	return tui.Record{Title: found.ID + "  " + pkg.Package, Subtitle: subtitle, Key: data.key(found.ID, pkg), Fields: fields, Band: bandOf(known, found.Certainty()),
+		Filters:    data.placed(found.Status, found.Severity.Place(), known, len(found.StatedExploitedBy) > 0, data.carriers(pkg.CarriedBy)),
 		References: conditionReferences(found)}
 }
 
@@ -455,8 +449,8 @@ func carriedKey(release, id, pkg, installed string) string {
 }
 
 // vulnerabilityReferences lists a unit's vulnerabilities in the match's
-// order, those known to be exploited first, then by severity, EPSS score, and
-// status, each a reference to its record of the tab that states its fix or
+// order, those known to be exploited first, then by certainty, severity, EPSS
+// score, and status, each a reference to its record of the tab that states its fix or
 // status, its severity, its weaknesses, the records that name it, and their
 // marks.
 func vulnerabilityReferences(found vulnmatch.PackageMatches) []tui.Reference {
@@ -487,20 +481,28 @@ func vulnerabilityReferences(found vulnmatch.PackageMatches) []tui.Reference {
 	return references
 }
 
-// placed is the band a record is in, the catalog's when the records are
-// banded, and what it falls under of each of the tab's filters, in their
+// bandOf names the band of the records of certainty c, those the catalog
+// lists, known, in bands of their own.
+func bandOf(known bool, c vulnmatch.Certainty) string {
+	if known {
+		return knownExploited + ", " + c.Heading()
+	}
+	return c.Heading()
+}
+
+// placed is what a record falls under of each of the tab's filters, in their
 // order: its status, its severity, whether the catalog lists it, known, when
 // the catalog was read, whether a publisher states it is exploited, stated,
 // when one states that of any, and by, what carries its package, when any
 // record is of a package inside a snap.
-func (p placing) placed(status, severity string, known, stated bool, by []string) (band string, filters [][]string) {
-	filters = [][]string{{status}, {severity}}
-	if p.banded {
-		band = notKnownExploited
+func (p placing) placed(status, severity string, known, stated bool, by []string) [][]string {
+	filters := [][]string{{status}, {severity}}
+	if p.cataloged {
+		option := notKnownExploited
 		if known {
-			band = knownExploited
+			option = knownExploited
 		}
-		filters = append(filters, []string{band})
+		filters = append(filters, []string{option})
 	}
 	if p.stated {
 		option := notStatedExploited
@@ -512,7 +514,7 @@ func (p placing) placed(status, severity string, known, stated bool, by []string
 	if p.carried {
 		filters = append(filters, by)
 	}
-	return band, filters
+	return filters
 }
 
 // exploitationFields are what a record says of found's exploitation, each
