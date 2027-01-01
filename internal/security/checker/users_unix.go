@@ -72,7 +72,7 @@ type (
 		hashExposed        registry.FindingKey
 		nullok             registry.FindingKey
 		weakHash           registry.FindingKey
-		pamPaths           registry.FindingKey
+		pamPaths           pathRules
 		shellExempt        []string
 		shippedNames       []string
 	}
@@ -283,7 +283,7 @@ func analyzeUsers(host hostAccounts, r *report) {
 	for _, seen := range host.hostwide {
 		r.observed(seen.rule, seen.evidence)
 	}
-	for _, rule := range []registry.FindingKey{platformRules.nullok, platformRules.weakHash, platformRules.pamPaths} {
+	for _, rule := range append(platformRules.pamPaths.keys(), platformRules.nullok, platformRules.weakHash) {
 		r.restsOnProgram(rule, host.pamUnixFile)
 	}
 	r.pass(accountRules...)

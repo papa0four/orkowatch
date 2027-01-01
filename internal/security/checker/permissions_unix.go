@@ -265,12 +265,13 @@ func locationOf(path string) string {
 // errNoIdentity is an entry the platform gave no owner, group, and device for.
 var errNoIdentity = errors.New("no filesystem identity")
 
-// The rules this check concludes: three judged on the critical paths, three on
+// The rules this check concludes: four judged on the critical paths, three on
 // every entry the traversal visits.
 const (
 	ruleExcessMode     registry.FindingKey = "permissions.path_exceeds_expected_mode"
 	ruleNotRootOwned   registry.FindingKey = "permissions.critical_path_not_root_owned"
 	rulePathControlled registry.FindingKey = "permissions.path_controlled"
+	rulePathNetwork    registry.FindingKey = "permissions.path_on_network"
 	ruleSetID          registry.FindingKey = "permissions.suid_sgid_binary"
 	ruleWorldWritable  registry.FindingKey = "permissions.world_writable_file"
 	ruleUnowned        registry.FindingKey = "permissions.unowned_file"
@@ -375,7 +376,7 @@ func (p *UnixPermissionChecker) Check(ctx context.Context) finding.AuditResult {
 	root, err := p.effectiveRoot(ctx)
 	if err != nil {
 		r.inconclusive(finding.ResultError, fmt.Sprintf("scan root could not be resolved: %v", err),
-			append([]registry.FindingKey{ruleExcessMode, ruleNotRootOwned, rulePathControlled, ruleSetID, ruleWorldWritable, ruleUnowned}, platformPermissionRules(p.osCtx)...)...)
+			append([]registry.FindingKey{ruleExcessMode, ruleNotRootOwned, rulePathControlled, rulePathNetwork, ruleSetID, ruleWorldWritable, ruleUnowned}, platformPermissionRules(p.osCtx)...)...)
 		return r.finish(ctx)
 	}
 
@@ -467,13 +468,13 @@ func ScanRootAccessible(ctx context.Context, path string) error {
 // A supplied scan root narrows which paths are in scope; it never removes the
 // expectation from a path that is in scope, because a mode and ownership
 // expectation is a property of the path rather than of how the run was
-// invoked. With no critical path in scope the three rules have nothing to
+// invoked. With no critical path in scope the rules have nothing to
 // apply to. A path is judged by the file it leads to, and by each component
 // met from the root on, since whoever controls one decides what the path
 // leads to.
 func (p *UnixPermissionChecker) checkCriticalPaths(ctx context.Context, root string, r *report) {
 	judge := pathJudge{groups: readHostGroups(ctx), regular: regularAccount(), families: p.osCtx.Families}
-	controlled := newControlledPaths(pathControl{groups: judge.groups, regular: judge.regular, owner: hostOwner})
+	controlled := newControlledPaths(pathControl{groups: judge.groups, regular: judge.regular, owner: hostOwner}, hostMounts(ctx))
 	paths := fspath.OnHost(ctx)
 	var checked int
 	for _, cpath := range p.paths {
@@ -486,11 +487,13 @@ func (p *UnixPermissionChecker) checkCriticalPaths(ctx context.Context, root str
 
 	if checked == 0 {
 		r.inconclusive(finding.ResultNotApplicable, "no critical system paths lie within "+root,
-			ruleExcessMode, ruleNotRootOwned, rulePathControlled)
+			ruleExcessMode, ruleNotRootOwned, rulePathControlled, rulePathNetwork)
 		return
 	}
 	r.pass(ruleExcessMode, ruleNotRootOwned)
-	controlled.judge().conclude(r, rulePathControlled)
+	for _, judged := range controlled.judgments(pathRules{controlled: rulePathControlled, network: rulePathNetwork}) {
+		judged.conclude(r, judged.rule)
+	}
 }
 
 // check records every way cp departs from what a critical system
@@ -513,7 +516,7 @@ func (p *UnixPermissionChecker) checkCriticalPaths(ctx context.Context, root str
 //
 // The path is walked one component at a time and each above the file it
 // leads to is given to controlled: the file itself is judged here, by what
-// is expected of it. A path that is a link to nothing, or to itself, is not
+// is expected of it, and there by the mount it lies on alone. A path that is a link to nothing, or to itself, is not
 // an absent path: what was meant to be there is not known, so the two rules
 // have no judgment and say which link it is.
 func (j pathJudge) check(paths *fspath.HostPaths, cp criticalPath, controlled *controlledPaths, r *report) {
@@ -522,6 +525,7 @@ func (j pathJudge) check(paths *fspath.HostPaths, cp criticalPath, controlled *c
 	above := trail
 	if err == nil && reached {
 		above.Steps = trail.Steps[:len(trail.Steps)-1]
+		controlled.place(trail.File, cp.path)
 	}
 	controlled.add(cp.path, above, err)
 	switch {
@@ -677,30 +681,39 @@ func newFSWalk() *fsWalk {
 // planFor reads the host's mount table and plans the scan of root from it. A
 // directory on a filesystem the plan does not name is left out and reported
 // for the reason the plan could not name it: the platform is not judged, the
-// table could not be read, or the mount came after the table was read. A
-// platform may ask a mount about itself to read its table, so the reading is
-// held to treewalk.ReadBound like any other.
+// table could not be read, or the mount came after the table was read.
 func planFor(ctx context.Context, root string) (scanPlan, error) {
-	type table struct {
-		mounts []mount
-		judged bool
-		err    error
-	}
-	read, answered := treewalk.Within(ctx, treewalk.ReadBound, func(func()) table {
-		mounts, judged, err := readMounts()
-		return table{mounts, judged, err}
-	})
+	mounts, judged, err := hostMounts(ctx)()
 	switch {
-	case !answered:
-		return scanPlan{stray: leftNoTable}, cmp.Or(ctx.Err(), treewalk.ErrNoAnswer)
-	case read.err != nil:
-		return scanPlan{stray: leftNoTable}, read.err
-	case !read.judged:
+	case err != nil:
+		return scanPlan{stray: leftNoTable}, err
+	case !judged:
 		return scanPlan{stray: leftUnjudgedPlatform}, nil
 	}
-	plan := planScan(root, read.mounts)
+	plan := planScan(root, mounts)
 	plan.stray = leftUnlisted
 	return plan, nil
+}
+
+// hostMounts reads the host's mount table. A platform may ask a mount about
+// itself to read it, so the reading is held to treewalk.ReadBound like any
+// other.
+func hostMounts(ctx context.Context) mountTable {
+	return func() ([]mount, bool, error) {
+		type table struct {
+			mounts []mount
+			judged bool
+			err    error
+		}
+		read, answered := treewalk.Within(ctx, treewalk.ReadBound, func(func()) table {
+			mounts, judged, err := readMounts()
+			return table{mounts, judged, err}
+		})
+		if !answered {
+			return nil, true, cmp.Or(ctx.Err(), treewalk.ErrNoAnswer)
+		}
+		return read.mounts, read.judged, read.err
+	}
 }
 
 // walk enters each point and reads the trees beneath them, handing collect

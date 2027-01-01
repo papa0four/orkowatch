@@ -432,14 +432,15 @@ is listed as the word.
 |---|---|---|
 | `permissions.go` | every | `PermissionChecker`, `scanWorkers`, `progressStep`, `ScanProgress`, `scanCounter` |
 | `permissions_unix.go` | Unix | `UnixPermissionChecker`, the six rule keys, `checkCriticalPaths`, `ScanRootAccessible`, `scanFilesystem`, the walk (`fsWalk`), `classify`, `reportScan` |
-| `pathcontrol.go` | every | `controlledPaths`, which gathers each component of the paths a check reads once with what is looked for in it (`fspath.Sought`), `componentControl`, a platform's judgment of one, and `controlJudgment`, what they came to |
+| `pathcontrol.go` | every | `controlledPaths`, which gathers each component of the paths a check reads once with what is looked for in it (`fspath.Sought`), `componentControl`, a platform's judgment of one, `controlJudgment`, what they came to, and `pathRules`, the rules on them |
+| `mounts_network.go` | every | `controlledPaths.judgeMounts`, which of the components lie on a filesystem another machine serves, and `mountReach`, which follows an overlay or an alias to what is beneath it |
 | `pathcontrol_unix.go`, `pathcontrol_windows.go` | Unix; windows | `pathControl`, which judges a component by its owner and mode, with `hostOwner`; `aclControl`, which judges it by its access control list |
 | `scan_apart_unix.go` | Unix | `ApartCommand`, `WalkApart`, and `readApart`: the second owatch process that walks the filesystems a program serves, and what it sends back |
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
 | `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
 | `permissions_linux.go`, `permissions_freebsd.go`, `permissions_darwin.go`, `permissions_otherbsd.go` | linux; freebsd; darwin; openbsd, netbsd | `criticalPaths`, with what each family installs on Linux and FreeBSD, and `platformLocations`, and on darwin its `nameServiceKnows` and `readHostGroups` |
-| `scan_mounts.go` | every | `planScan`, `scanPlan`, and what a scan left and why (`leftMount`, `reportLeft`) |
-| `mounts_linux.go`, `mounts_freebsd.go` | linux, freebsd | `readMounts` and the kind of each mount, on Linux with `fuseKind` and the table `fuseServers` for FUSE mounts |
+| `scan_mounts.go` | every | `mount`, one mount as its platform judged it, `mountAt` and `mountOver`, the mount a path lies on, `planScan`, `scanPlan`, and what a scan left and why (`leftMount`, `reportLeft`) |
+| `mounts_linux.go`, `mounts_freebsd.go` | linux, freebsd | `readMounts` and the kind of each mount, what was mounted, which machine serves it, and the layers of an overlay or an alias, on Linux with `fuseKind` and the table `fuseServers` for FUSE mounts |
 | `permissions_ssh_linux.go`, `permissions_selinux_linux.go`, `permissions_plain.go` | linux; linux; darwin, openbsd, netbsd | `checkSSHDirs`; `checkSELinux`; and `platformPermissionRules` with `checkPlatformPermissions`, which are empty there and which `permissions_linux.go` and `permissions_freebsd.go` hold for their platforms |
 | `kernelsetting.go`, `sysctlconf.go` | linux, freebsd | `judgesKernel`, which keeps a rule on a setting of the kernel to a scan of the whole host with a kernel of its own, and `kernelValueEvidence`; `readSysctlFiles`, the lines of a platform's `sysctlPlaces` that set a value |
 | `permissions_links_linux.go`, `permissions_links_freebsd.go` | linux; freebsd | `checkLinkProtections` with `linkProtection` and `sysctlDAssignment`; `checkHardLinks` with `hardLinkChecks` and `sysctlConfAssignment` |
@@ -477,7 +478,28 @@ wanted a file. A component whose owner cannot be
 read leaves the rule `error`, and so does a path whose walk was cut short
 (`fspath.Unfinished`), named with why: under a directory this run cannot enter there are
 components it did not see. The rules on the SSH, PAM, nslcd, and SSSD paths are concluded
-the same way (`controlJudgment.conclude`). A critical path that is a link to nothing, or to itself, is
+the same way (`controlJudgment.conclude`).
+
+Who controls a file says nothing of one another machine serves, since its owner and mode
+are what that machine says they are. So each of those rules has a second beside it
+(`pathRules`, on Linux and FreeBSD): `controlledPaths.judgments` concludes both, and
+`judgeMounts` finds the mount each component lies on. The mount table is all it reads, and
+it reads it after the walks, since a walk is what has an automounter make a mount. Three
+things are judged by their mount and not for who controls them (`controlledPaths.place`):
+the element a walk was stopped at (`Trail.Stopped`), so a mount whose server does not
+answer is still named, and a critical path's own file. A mount is one piece of evidence,
+with every path read through it as `source`, its server without the account it was mounted
+as (`withoutAccount`), and what the table states of the connection (`protection`). One that
+states nothing is said to state nothing. An overlay, a nullfs, and a unionfs are followed to
+the mounts their layers lie on, among those the table lists before them (`mountBefore`).
+A mount whose server cannot be told, a filesystem type not known, and a table that cannot
+be read leave the rule `error`. What the host's own table does not show is not reported: a
+disk image kept on a network mount is a local filesystem to the host, the layers of a
+container's root are mounts of its host, and a FUSE filesystem over other directories
+does not say which. Linux answers "no such file" where an automount fails, and lists no
+mount, so neither is that reported.
+
+A critical path that is a link to nothing, or to itself, is
 not an absent path: the mode and owner rules are `error` and name the link
 (`Trail.Dead`).
 
@@ -544,7 +566,8 @@ What the scan enters is planned first (`planFor`, `planScan`). Each local filesy
 is walked once; pseudo and network filesystems and mounts hidden under another
 are left, and the report names each one left with why. Linux judges a mount from
 `/proc/self/mountinfo` and `/proc/filesystems`, FreeBSD from `Getfsstat` and the
-kernel's table of filesystem types. Elsewhere mounts are not judged and the scan says
+kernel's table of filesystem types, where sshfs, which that table does not hold, is known by
+the name of its type where root mounted it. Elsewhere mounts are not judged and the scan says
 so.
 
 A FUSE mount on Linux is judged by what the kernel writes in its options (`fuseKind`):
@@ -692,7 +715,7 @@ was not read and an acceptance that was not determined are each narrated, so a h
 whose sshd cannot be run states both.
 
 `checkSSHDConfig` observes `ruleSSHDNoConfig` when there is no file and marks the
-directive rules `notchecked`. On Linux, FreeBSD, and Windows (`sshdPlatform.pathControlled`)
+directive rules `notchecked`. On Linux, FreeBSD, and Windows (`sshdPlatform.paths`)
 `sshdParser.judgePaths` judges every path the parser's `fspath.Files` walked (`Files.Walks`,
 `controlledPaths.addWalked`): the configuration, each file it includes, and the
 places each `Include` pattern is looked for in, whether or not anything is there: every
@@ -853,7 +876,8 @@ in every release and includes from 1.6.0 (`pamIncludeLimit`), and its release is
 read, so what is deeper is followed and stated. OpenPAM's chain is of services and not
 of files, since a rule there includes a service and one `pam.conf` holds many.
 
-On Linux and FreeBSD `checkPAMPaths` records `users.pam_path_controlled`: it reads every
+On Linux and FreeBSD `checkPAMPaths` records `users.pam_path_controlled` and
+`users.pam_path_on_network`: it reads every
 chain and judges each path the library's `fspath.Files` walked, as the SSH check does
 its own. Each library therefore walks what its PAM opens and nothing else. Linux-PAM's
 reader walks each service directory that is there, each module directory the host has
@@ -911,9 +935,14 @@ and noted, as SSSD passes over it. The nslcd reader finds and reads its file the
 way, and the rules on a file's owner and mode judge it as its walk met it
 (`ownedFileOf`), so no file is asked for a second time.
 
-`recordClientPaths` records `users.nslcd_config_path_controlled` and
-`users.sssd_config_path_controlled` from each path the reader of that client walked
+`recordClientPaths` records `users.nslcd_config_path_controlled`,
+`users.sssd_config_path_controlled`, and the rule on network mounts beside each
+(`nslcdPathRules`, `sssdPathRules`) from each path the reader of that client walked
 (`nslcdConfig.walked`, `sssdConfig.walked`), as the SSH and PAM checks judge theirs.
+Where there is no configuration the mounts `/etc` is on are passed over
+(`controlledPaths.passOver`), since without one nslcd exits and SSSD has no directory
+server to ask, and the other rules name that mount; a link to nothing on another mount, and an empty `conf.d` on one, are
+still named.
 The SSSD reader walks `conf.d` whether or not it holds a snippet, and states an
 `sssd.conf` or a snippet that is a link to nothing, which SSSD passes over. A host with no
 configuration and nothing an account controls is `notchecked`, and a configuration

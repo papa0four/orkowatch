@@ -543,12 +543,33 @@ func pamPathsOf(t *testing.T, fsys fs.ReadLinkFS) finding.Condition {
 	t.Helper()
 	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
 	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
-	judgePAMPaths(r, newLinuxPAM(fsys, pamLayoutFor(nil)), testControl())
+	judgePAMPaths(r, newLinuxPAM(fsys, pamLayoutFor(nil)), testControl(), onRoot())
 	at, concluded := r.index[rulePAMPaths]
 	if !concluded {
 		t.Fatalf("%s was not concluded: %+v", rulePAMPaths, r.result.Conditions)
 	}
 	return r.result.Conditions[at]
+}
+
+// A module on a network mount is named with it, and a host with no policy has
+// nothing the rule applies to.
+func TestPAMPathOnNetwork(t *testing.T) {
+	policy := &fstest.MapFile{Data: []byte("auth required /net/pam_own.so\n"), Mode: 0o644, Sys: byRoot}
+	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
+	for name, tc := range map[string]struct {
+		fsys fstest.MapFS
+		want finding.Result
+		at   []string
+	}{
+		"a module on one": {fsys: fstest.MapFS{"etc/pam.d/su": policy, "net/pam_own.so": rootFile()}, want: finding.ResultFail, at: []string{"/net"}},
+		"no policy":       {fsys: fstest.MapFS{"etc/passwd": rootFile()}, want: finding.ResultNotApplicable},
+	} {
+		r := newReport(checkIdentity{osCtx: linux})
+		judgePAMPaths(r, newLinuxPAM(rootOwned(tc.fsys), pamLayoutFor(nil)), testControl(), onRoot(share("/net")))
+		if got := conditions(r)[rulePAMNetwork]; got.Result != tc.want || !slices.Equal(subjects(got), tc.at) {
+			t.Errorf("%s: %s (%s) at %q, want %s at %q", name, got.Result, got.Reason, subjects(got), tc.want, tc.at)
+		}
+	}
 }
 
 // The rule passes on a host as installed, fails with the component an

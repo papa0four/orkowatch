@@ -409,3 +409,54 @@ func TestUnfinished(t *testing.T) {
 		t.Errorf("%v is not unfinished", refused)
 	}
 }
+
+// shutOut is a file system that answers nothing of one name, when it is
+// examined or when its link is read.
+type shutOut struct {
+	fstest.MapFS
+	unseen, unread string
+}
+
+func (r shutOut) Lstat(name string) (fs.FileInfo, error) {
+	if name == r.unseen {
+		return nil, &fs.PathError{Op: "lstat", Path: name, Err: fs.ErrPermission}
+	}
+	return r.MapFS.Lstat(name)
+}
+
+func (r shutOut) ReadLink(name string) (string, error) {
+	if name == r.unread {
+		return "", &fs.PathError{Op: "readlink", Path: name, Err: fs.ErrPermission}
+	}
+	return r.MapFS.ReadLink(name)
+}
+
+// A walk that is refused says at which element, which is not among those it
+// met, and one that ends where nothing is or at a link to nothing says none.
+func TestFollowSaysWhereItWasStopped(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fsys fs.ReadLinkFS
+		want string
+	}{
+		"etc/alias/real":    {shutOut{MapFS: walked, unseen: "etc/pam.d"}, "etc/pam.d"},
+		"etc/pam.d/real":    {shutOut{MapFS: walked, unseen: "etc/pam.d/real"}, "etc/pam.d/real"},
+		"etc/pam.d/beside":  {shutOut{MapFS: walked, unread: "etc/pam.d/beside"}, "etc/pam.d/beside"},
+		"etc":               {shutOut{MapFS: walked, unseen: "."}, "."},
+		"etc/pam.d/absent":  {walked, ""},
+		"etc/pam.d/nowhere": {walked, ""},
+		"etc/pam.d/itself":  {walked, ""},
+	} {
+		trail, err := Follow(tc.fsys, name)
+		if err == nil || trail.Stopped != tc.want {
+			t.Errorf("Follow(%q) stopped at %q, %v; want %q", name, trail.Stopped, err, tc.want)
+		}
+		for _, step := range trail.Steps {
+			if step.Path == trail.Stopped {
+				t.Errorf("Follow(%q) met %s, where it stopped", name, step.Path)
+			}
+		}
+		if on := trail.OnHost("/").Stopped; tc.want != "" && on != HostPath("/", tc.want) {
+			t.Errorf("on the host it stopped at %q", on)
+		}
+	}
+}

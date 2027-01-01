@@ -155,7 +155,7 @@ type (
 		rootLoginUnset    registry.FindingKey
 		passwordAuthUnset registry.FindingKey
 		emptyPasswords    registry.FindingKey
-		pathControlled    registry.FindingKey
+		paths             pathRules
 		defaults          map[string]string
 		keyboardPasswords bool
 		emptyDirectory    bool
@@ -344,11 +344,11 @@ func sshdPlatformFor(osCtx registry.OSContext) sshdPlatform {
 	switch {
 	case osCtx.Platform == registry.PlatformLinux:
 		return sshdPlatform{rootLoginUnset: ruleSSHRootLoginUnset, passwordAuthUnset: ruleSSHPasswordUnset,
-			pathControlled: ruleSSHPathControlled, emptyDirectory: true}
+			paths: sshPathRules, emptyDirectory: true}
 	case osCtx.Platform == registry.PlatformUnix && slices.Contains(osCtx.Families, registry.DistroFreeBSD):
 		return sshdPlatform{
 			emptyPasswords: ruleSSHEmptyPasswords,
-			pathControlled: ruleSSHPathControlled,
+			paths:          sshPathRules,
 			defaults: map[string]string{
 				keywordRootLogin:      "no",
 				keywordPasswordAuth:   "no",
@@ -360,11 +360,15 @@ func sshdPlatformFor(osCtx registry.OSContext) sshdPlatform {
 			emptyDirectory:    true,
 		}
 	case osCtx.Platform == registry.PlatformWindows:
-		return sshdPlatform{pathControlled: ruleSSHPathControlled}
+		return sshdPlatform{paths: pathRules{controlled: ruleSSHPathControlled}}
 	default:
 		return sshdPlatform{}
 	}
 }
+
+// sshPathRules are the rules on the paths sshd reads its configuration
+// through, where the platform defines both.
+var sshPathRules = pathRules{controlled: ruleSSHPathControlled, network: "ssh.config_path_on_network"}
 
 // directives are the rules p's platform decides by a directive, the empty
 // key where it defines none.
@@ -705,18 +709,20 @@ func (p *sshdParser) included(pattern string) []fspath.Found {
 	return files
 }
 
-// judgePaths records rule, where the platform defines it, by who controls
-// each component of every path the parser walked. Nothing was walked where
-// the configuration was on no volume that could be read.
-func (p *sshdParser) judgePaths(ctx context.Context, r *report, rule registry.FindingKey) {
-	if rule == "" {
+// judgePaths records each of rules the platform defines by the components of
+// every path the parser walked. Nothing was walked where the configuration
+// was on no volume that could be read.
+func (p *sshdParser) judgePaths(ctx context.Context, r *report, rules pathRules) {
+	if len(rules.keys()) == 0 {
 		return
 	}
-	controlled := newControlledPaths(hostPathControl(ctx))
+	controlled := newControlledPaths(hostPathControl(ctx), hostMounts(ctx))
 	if p.files != nil {
 		controlled.addWalked(p.files, p.root)
 	}
-	controlled.judge().conclude(r, rule)
+	for _, judged := range controlled.judgments(rules) {
+		judged.conclude(r, judged.rule)
+	}
 }
 
 // includeFile reads the file name leads to on the parser's volume as one
@@ -928,9 +934,9 @@ func shellWord(s string) (word, rest string, closed bool) {
 // and the configuration is judged as read.
 func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, host sshdHost, listeners Listeners) {
 	directives := platform.directives()
-	all := append(platform.directives(), platform.pathControlled)
+	all := append(platform.directives(), platform.paths.keys()...)
 	p, main, err := openSSHDConfig(ctx, path, filepath.Dir(path))
-	defer func() { p.judgePaths(ctx, r, platform.pathControlled) }()
+	defer func() { p.judgePaths(ctx, r, platform.paths) }()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		r.observed(ruleSSHDNoConfig, evidence(finding.KindFile, path))

@@ -36,11 +36,12 @@ func (u *UnixUserChecker) checkDirectoryClients(ctx context.Context, r *report, 
 	nslcdConf, nslcdErr := readNslcdConfig(root)
 	recordNslcd(r, hostOwner, nslcdConf, nslcdErr, nslcd.lookups(nss), nslcd.logins(stack))
 	control := hostPathControl(ctx)
-	recordClientPaths(r, ruleNslcdPaths, nslcdConf.walked, nslcdErr, nslcdAbsent, control)
+	mounts := hostMounts(ctx)
+	recordClientPaths(r, nslcdPathRules, nslcdConf.walked, nslcdErr, nslcdAbsent, control, mounts)
 	recordOpenLDAP(r, root, clientFor(clients, ruleLDAPPresent).path)
 	sssd, sssdErr := readSSSDConfig(root)
 	control.service = sssdOwner(root)
-	recordClientPaths(r, ruleSSSDPaths, sssd.walked, sssdErr, sssdAbsent, control)
+	recordClientPaths(r, sssdPathRules, sssd.walked, sssdErr, sssdAbsent, control, mounts)
 	recordSSSD(r, root, sssdHost{
 		version: func() (programRelease, error) { return installedSSSD(ctx) },
 		owner:   hostOwner,
@@ -59,24 +60,53 @@ func sssdOwner(fsys fs.FS) serviceOwner {
 	return serviceOwner{uid: service.uid, dir: "/" + sssdConfDir, known: service.user}
 }
 
-// recordClientPaths records rule by who controls each component of every
-// path the reader of a directory client's configuration walked. readErr is
-// what the reader returned: a host with no configuration and nothing found
-// was not checked, for the reason absent gives, unless part of a path was
-// not seen, which leaves the rule in error as a configuration that could not
-// be read does.
-func recordClientPaths(r *report, rule registry.FindingKey, files *fspath.Files, readErr error, absent string, control pathControl) {
-	controlled := newControlledPaths(control)
-	controlled.addWalked(files, "/")
-	judged := controlled.judge()
-	switch missing := errors.Is(readErr, fs.ErrNotExist); {
-	case missing && judged.clear():
-		r.inconclusive(finding.ResultNotChecked, absent, rule)
-		return
-	case readErr != nil && !missing:
-		r.inconclusive(finding.ResultError, fmt.Sprintf("the configuration could not be read: %v", fspath.Cause(readErr)), rule)
+// clientConfDir is the directory each client's configuration is kept under.
+const clientConfDir = "etc"
+
+// The rules on the components of each client's paths.
+var (
+	nslcdPathRules = pathRules{controlled: ruleNslcdPaths, network: "users.nslcd_config_path_on_network"}
+	sssdPathRules  = pathRules{controlled: ruleSSSDPaths, network: "users.sssd_config_path_on_network"}
+)
+
+// recordClientPaths records each of rules by the components of every path
+// the reader of a directory client's configuration walked. readErr is what
+// the reader returned: a host with no configuration and nothing found was
+// not checked, for the reason absent gives, unless part of a path was not
+// seen, which leaves a rule in error as a configuration that could not be
+// read does. With no configuration nslcd exits (cfg_read in nslcd/cfg.c) and
+// SSSD has no directory server to ask: 2.10.1 exits, and 2.9.9 falls back on
+// a configuration that names no domain (CONFDB_FALLBACK_CONFIG). So the
+// mount /etc is on is not reported for a file that is not there. Any other
+// mount the path leads to is: SSSD reads a snippet put in conf.d when it
+// next starts, and a link to nothing leads to what its server puts there.
+func recordClientPaths(r *report, rules pathRules, files *fspath.Files, readErr error, absent string, control pathControl, mounts mountTable) {
+	paths := newControlledPaths(control, mounts)
+	paths.addWalked(files, "/")
+	missing := errors.Is(readErr, fs.ErrNotExist)
+	if missing {
+		paths.passOver(files, clientConfDir)
 	}
-	judged.conclude(r, rule)
+	for _, judged := range paths.judgments(rules) {
+		switch {
+		case missing && judged.clear():
+			r.inconclusive(finding.ResultNotChecked, absent, judged.rule)
+			continue
+		case readErr != nil && !missing:
+			r.inconclusive(finding.ResultError, fmt.Sprintf("the configuration could not be read: %v", fspath.Cause(readErr)), judged.rule)
+		}
+		judged.conclude(r, judged.rule)
+	}
+}
+
+// passOver has the mounts that dir and each directory on its path lie on not
+// reported, for a reader with no file there: what it finds absent is not on
+// the mount the rest of the system is on. dir is walked by files, on the host.
+func (c *controlledPaths) passOver(files *fspath.Files, dir string) {
+	found, _ := files.Find(dir) //nolint:errcheck // what was walked of it is what is passed over
+	for _, step := range found.Trail.OnHost("/").Steps {
+		c.passed = append(c.passed, step.Path)
+	}
 }
 
 // The directories the Linux families install a shared library in: Arch and
@@ -95,8 +125,8 @@ var (
 // library reads on that library, which the package of the client's commands
 // does not install on most families.
 func directoryRests(ctx context.Context, r *report) {
-	r.restsOnInstalled("sssd", slices.Concat([]registry.FindingKey{ruleSSSDPresent, ruleSSSDPaths}, sssdFileRules, sssdContentRules)...)
-	r.restsOnInstalled("nslcd", slices.Concat([]registry.FindingKey{ruleNslcdPresent, ruleNslcdReadable, ruleNslcdPaths}, nslcdUseRules)...)
+	r.restsOnInstalled("sssd", slices.Concat([]registry.FindingKey{ruleSSSDPresent}, sssdPathRules.keys(), sssdFileRules, sssdContentRules)...)
+	r.restsOnInstalled("nslcd", slices.Concat([]registry.FindingKey{ruleNslcdPresent, ruleNslcdReadable}, nslcdPathRules.keys(), nslcdUseRules)...)
 	for _, library := range installedLibraries(ctx, libraryDirs, krb5Libraries) {
 		for _, rule := range append([]registry.FindingKey{ruleKrb5Present}, krb5Rules...) {
 			r.restsOnProgram(rule, library)

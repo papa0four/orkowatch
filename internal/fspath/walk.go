@@ -34,13 +34,16 @@ type Step struct {
 // on the way to it, in the order they were met, the root of the file system
 // first: whoever controls the root controls every name under it. Dead is the
 // link the walk ended at with ErrNowhere or ErrLoop, which is the one whose
-// text names what is not there and not always the last link met. Absent is
-// where the walk ended for want of a name.
+// text names what is not there and not always the last link met. Stopped is
+// the element the walk could not go on from, for a refusal or for no answer,
+// which is not among the steps. Absent is where the walk ended for want of a
+// name.
 type Trail struct {
-	File   string
-	Steps  []Step
-	Dead   string
-	Absent Absent
+	File    string
+	Steps   []Step
+	Dead    string
+	Stopped string
+	Absent  Absent
 }
 
 // Sought is what a program looks for in a directory it goes through, beyond
@@ -102,9 +105,14 @@ func follow(fsys fs.ReadLinkFS, name string, pending []string) (Trail, error) {
 		trail.Dead = trail.Steps[link].Path
 		return fail(err)
 	}
+	// stop is a walk that could not go on from element, which may be there.
+	stop := func(element string, err error) (Trail, error) {
+		trail.Stopped = element
+		return trail, err
+	}
 	root, err := fsys.Lstat(at)
 	if err != nil {
-		return trail, err
+		return stop(at, err)
 	}
 	trail.Steps = append(trail.Steps, Step{Path: at, Info: root})
 	for len(pending) > 0 {
@@ -132,8 +140,10 @@ func follow(fsys fs.ReadLinkFS, name string, pending []string) (Trail, error) {
 		switch {
 		case err != nil && fromLink && errors.Is(err, fs.ErrNotExist):
 			return dead(gave, nowhere{})
-		case err != nil:
+		case errors.Is(err, fs.ErrNotExist):
 			return trail, err
+		case err != nil:
+			return stop(next, err)
 		}
 		step := Step{Path: next, Info: info}
 		if info.Mode()&fs.ModeSymlink == 0 {
@@ -142,7 +152,7 @@ func follow(fsys fs.ReadLinkFS, name string, pending []string) (Trail, error) {
 			continue
 		}
 		if step.Link, err = fsys.ReadLink(next); err != nil {
-			return trail, err
+			return stop(next, err)
 		}
 		trail.Steps = append(trail.Steps, step)
 		link := len(trail.Steps) - 1

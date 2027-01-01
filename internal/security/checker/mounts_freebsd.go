@@ -8,9 +8,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/papa0four/orkowatch/internal/fspath"
 )
 
 // The kernel's table of filesystem types and the flags it keeps for each,
@@ -32,6 +36,13 @@ const (
 	vfcSize      = (vfcFlagsAt+vfcFieldSize+vfcPointer-1)/vfcPointer*vfcPointer + vfcPointer
 
 	fsidHalfBits = 32
+
+	// unionfs states the directory it shows after which side of the union it
+	// was put on, and sshfs is a type of its own: FreeBSD 15.1 showed both.
+	unionType  = "unionfs"
+	unionAbove = "<above>:"
+	unionBelow = "<below>:"
+	sshfsType  = "fusefs.sshfs"
 )
 
 // readMounts reads the mount table and judges each mount by the flags the
@@ -64,16 +75,55 @@ func readMounts() (mounts []mount, judged bool, err error) {
 			point:  unix.ByteSliceToString(entry.Mntonname[:]),
 			fstype: unix.ByteSliceToString(entry.Fstypename[:]),
 			shows:  "/",
+			source: unix.ByteSliceToString(entry.Mntfromname[:]),
 			fsid:   filesystemID(entry.Fsid),
 		}
-		m.kind = freebsdKind(m.fstype, flags)
-		if m.kind == mountAlias {
-			m.source = unix.ByteSliceToString(entry.Mntfromname[:])
+		m.kind = freebsdKind(m.fstype, entry.Owner, flags)
+		switch m.kind {
+		case mountAlias:
+			m.layers = aliasLayers(m)
+		case mountNetwork:
+			m.serves = freebsdServer(m.fstype)
 		}
 		m.hidden = hiddenMount(m)
 		mounts = append(mounts, m)
 	}
+	hideCoveredNetworks(mounts)
 	return mounts, true, nil
+}
+
+// hideCoveredNetworks marks each network mount a later one was made over, at
+// its mount point or at a directory above it. The kernel lists the mounts in
+// the order they were made, so this asks no server.
+func hideCoveredNetworks(mounts []mount) {
+	for i := range mounts {
+		if mounts[i].kind == mountNetwork {
+			mounts[i].hidden = slices.ContainsFunc(mounts[i+1:], func(later mount) bool {
+				return fspath.Within(mounts[i].point, later.point)
+			})
+		}
+	}
+}
+
+// aliasLayers are the directories whose files an alias shows: the one it was
+// made from, and for a union the one it covers as well.
+func aliasLayers(m mount) []string {
+	if m.fstype != unionType {
+		return []string{m.source}
+	}
+	put := strings.TrimPrefix(strings.TrimPrefix(m.source, unionAbove), unionBelow)
+	return []string{put, m.point}
+}
+
+// freebsdServer is which machine answers for a network filesystem: another
+// for the two types seen mounted from one. Any other is not known, p9fs among
+// them, which a virtual machine's own host serves.
+func freebsdServer(fstype string) mountServer {
+	switch fstype {
+	case "nfs", sshfsType:
+		return serverElsewhere
+	}
+	return serverUnknown
 }
 
 // parseVFSConf returns the flags of each filesystem type in a vfs.conflist
@@ -95,10 +145,14 @@ func parseVFSConf(raw []byte) (map[string]uint32, error) {
 // represents no real files, a network type may fetch its data from another
 // host, and a loopback type shows files that lie elsewhere on this one. A
 // type with none of the three holds its own files here. A type the table
-// does not list is left unjudged.
-func freebsdKind(fstype string, flags map[string]uint32) mountKind {
+// does not list is left unjudged. A FUSE filesystem has a type made of its
+// program's name, which the program chose and the table does not list, and is
+// believed only of a mount root made.
+func freebsdKind(fstype string, mounter uint32, flags map[string]uint32) mountKind {
 	typeFlags, listed := flags[fstype]
 	switch {
+	case fstype == sshfsType && mounter == rootUID:
+		return mountNetwork
 	case !listed:
 		return mountUnjudged
 	case typeFlags&vfcSynthetic != 0:
@@ -115,7 +169,7 @@ func freebsdKind(fstype string, flags map[string]uint32) mountKind {
 // hiddenMount reports whether the mount point no longer leads to the mount:
 // another filesystem answers there, or the path is gone beneath a later
 // mount. A network mount is not asked, since the question can wait on a
-// server that does not answer.
+// server that does not answer: hideCoveredNetworks says it of those.
 func hiddenMount(m mount) bool {
 	if m.kind == mountNetwork {
 		return false
