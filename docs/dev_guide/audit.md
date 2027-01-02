@@ -528,7 +528,9 @@ IPv4 addresses, each of which was seen to reach the host's own SMB server on Win
 Any other name is another machine's, which is the side that reports. A path stays as it
 is, and its share is a mount that is not known (`shareUnresolved`), where the listing
 that carries the directories is refused, which it is to a run that is neither an
-administrator's nor of an account logged on at the host (`sharesWithPaths`), where the share exports no directory, where its
+administrator's nor of an account logged on at the host (`shareDirs`, which reads
+`sharesWithPaths` once for a check and within `treewalk.ReadBound`), where the share
+exports no directory, where its
 flags say it is in a DFS tree (`shareFlags`, `shareInDFS`), which can lead to another
 server, and where the path holds two periods, which Windows takes before the share sees
 them. Nothing of a path is reduced.
