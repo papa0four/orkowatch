@@ -11,13 +11,17 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
+	"golang.org/x/sys/windows"
 	winreg "golang.org/x/sys/windows/registry"
 
 	"github.com/papa0four/orkowatch/internal/fspath"
@@ -46,6 +50,14 @@ const (
 	// anyName stands for every server, or every share, in the name of a
 	// hardened path.
 	anyName = "*"
+
+	// shareInDFS is SHI1005_FLAGS_DFS and SHI1005_FLAGS_DFS_ROOT from
+	// lmshare.h: the share is in a DFS tree, or is the root of one, so a path
+	// through it can lead to another server.
+	shareInDFS = 0x0001 | 0x0002
+
+	// parentName is the name that leads up from a directory.
+	parentName = ".."
 )
 
 type (
@@ -54,9 +66,21 @@ type (
 	// the text of the path alone. No name is resolved and no share is
 	// opened. client states the SMB client's settings, and hardened reads
 	// the hardened path policy.
+	// own reports a server name to be this host's.
 	shareJudge struct {
 		client   func() (string, error)
 		hardened func() (map[string]string, error)
+		own      func(server string) bool
+	}
+
+	// ownShares are the shares this host exports, for a path that names one
+	// to be read as the path of the host it is. own reports a server name to
+	// be this host's, dirs gives the directory each share exports by the
+	// share's name in lower case, and flags the flags of one.
+	ownShares struct {
+		own   func(server string) bool
+		dirs  func() (map[string]string, error)
+		flags func(name string) (uint32, error)
 	}
 
 	// smbSetting is a setting of the SMB client that decides what a server
@@ -65,8 +89,17 @@ type (
 )
 
 // volumeUnknown stands as the filesystem of a volume that is neither one a
-// check walked nor a share, for the judgment to say why it is not judged.
-const volumeUnknown = "not known to be this host's, as a drive letter can be mapped to a share"
+// check walked nor a share, and shareUnresolved as that of a share of this
+// host that was not read as its directory, for the judgment to say why
+// neither is judged.
+const (
+	volumeUnknown   = "not known to be this host's, as a drive letter can be mapped to a share"
+	shareUnresolved = "a share of this host whose directory was not determined"
+)
+
+// loopbackNames reach the SMB server of the host that asks. Each was seen to
+// on Windows 10, and 127.0.0.2 and a name with a period at its end were not.
+var loopbackNames = []string{"localhost", "127.0.0.1", "--1.ipv6-literal.net"}
 
 // smbSettings are the settings stated. A server that is not made to sign can
 // be answered for by another machine, one that takes a guest logon was not
@@ -80,7 +113,88 @@ var smbSettings = []smbSetting{
 // hostNetwork judges by the shares the paths name, stated with the host's own
 // SMB client settings and hardened path policy.
 func hostNetwork(ctx context.Context) networkJudge {
-	return shareJudge{client: func() (string, error) { return smbClient(ctx) }, hardened: hardenedPaths}
+	return shareJudge{client: func() (string, error) { return smbClient(ctx) }, hardened: hardenedPaths, own: hostNames()}
+}
+
+// hostLeads reads a path that names a share of this host as the path of the
+// host it is, so what sshd reads through the share is judged where it lies.
+func hostLeads(ctx context.Context) func(path string) string {
+	return ownShares{own: hostNames(), dirs: sync.OnceValues(func() (map[string]string, error) { return shareDirs(ctx) }), flags: shareFlags}.local
+}
+
+// hostNames reports whether a server name is this host's: a loopback name,
+// the computer's NetBIOS or DNS host name, or one of its IPv4 addresses,
+// without regard to case. Each was seen to reach the host's own SMB server
+// on Windows 10. A name that could not be read is left out, so a share at it
+// is reported as another machine's, as is one at a name not listed here.
+func hostNames() func(server string) bool {
+	names := sync.OnceValue(func() []string {
+		names := slices.Clone(loopbackNames)
+		if name, err := windows.ComputerName(); err == nil {
+			names = append(names, name)
+		}
+		if name, err := os.Hostname(); err == nil {
+			names = append(names, name)
+		}
+		addresses, _ := net.InterfaceAddrs() //nolint:errcheck // see above: an address that was not read is not taken for this host's
+		for _, address := range addresses {
+			if network, ok := address.(*net.IPNet); ok && network.IP.To4() != nil {
+				names = append(names, network.IP.String())
+			}
+		}
+		return names
+	})
+	return func(server string) bool {
+		return server != "" && slices.ContainsFunc(names(), func(name string) bool { return strings.EqualFold(name, server) })
+	}
+}
+
+// shareDirs reads the directory each share of this host exports, held to
+// treewalk.ReadBound. Windows refuses it to a run that is neither an
+// administrator's nor of an account logged on at the host.
+func shareDirs(ctx context.Context) (map[string]string, error) {
+	type read struct {
+		shares []windowsShare
+		err    error
+	}
+	got, answered := treewalk.Within(ctx, treewalk.ReadBound, func(func()) read {
+		shares, err := sharesWithPaths()
+		return read{shares, err}
+	})
+	if !answered {
+		return nil, cmp.Or(ctx.Err(), treewalk.ErrNoAnswer)
+	}
+	dirs := make(map[string]string, len(got.shares))
+	for _, share := range got.shares {
+		dirs[strings.ToLower(share.name)] = share.path
+	}
+	return dirs, got.err
+}
+
+// local is the path of the host that path is, where it names a share of
+// this host whose directory is known, and path itself otherwise. Nothing of
+// it is reduced. A path with two periods is left as it is, since Windows
+// takes them from the names before them and never above the share, which
+// the directory does not say. So is one on a share in a DFS tree, which can
+// lead to another server, and one whose share exports no directory.
+func (o ownShares) local(path string) string {
+	server, name, named := fspath.Share(path)
+	if !named || !o.own(server) {
+		return path
+	}
+	rest := filepath.FromSlash(path[len(filepath.VolumeName(path)):])
+	if slices.Contains(strings.Split(rest, string(filepath.Separator)), parentName) {
+		return path
+	}
+	dirs, err := o.dirs()
+	dir := dirs[strings.ToLower(name)]
+	if err != nil || !filepath.IsAbs(dir) {
+		return path
+	}
+	if flags, err := o.flags(name); err != nil || flags&shareInDFS != 0 {
+		return path
+	}
+	return strings.TrimRight(dir, string(filepath.Separator)) + rest
 }
 
 // judge implements networkJudge by the mounts the paths themselves name.
@@ -91,6 +205,8 @@ func (j shareJudge) judge(c *controlledPaths) controlJudgment {
 // mounts are the volumes the paths of c name, each once: a share as a mount
 // another machine serves, with what protects the connection to it, a volume
 // a check walked as this host's, and any other as one that is not known. A
+// share of this host is here only where hostLeads did not read it as its
+// directory, and is not known either. A
 // drive letter can be mapped to a share in the logon session of sshd and in
 // no other, so one that was not walked is not taken for a disk of this host.
 func (j shareJudge) mounts(c *controlledPaths) []mount {
@@ -103,6 +219,8 @@ func (j shareJudge) mounts(c *controlledPaths) []mount {
 		root := filepath.VolumeName(path) + string(filepath.Separator)
 		server, name, named := fspath.Share(path)
 		switch {
+		case named && j.own(server):
+			mounts = append(mounts, mount{point: `\\` + server + `\` + name, fstype: shareUnresolved})
 		case named:
 			if protect == nil {
 				protect = j.protection()

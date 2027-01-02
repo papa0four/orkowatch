@@ -98,12 +98,15 @@ type (
 	// from: the first value in a block is the one used, so a second reading
 	// sets nothing. matched is the block of each Match line read. root is the
 	// volume the configuration is on, and files its files, each known by the
-	// file itself. away is each path off that volume an Include names, which
-	// leads to itself. emptyDirectory is the platform's.
+	// file itself. leads is where a path leads on this host where it names
+	// one by another name the host has for it. away is each path off that
+	// volume an Include names, which leads to itself. emptyDirectory is the
+	// platform's.
 	sshdParser struct {
 		dir     string
 		root    string
 		files   *fspath.Files
+		leads   func(path string) string
 		away    []placedPath
 		release sshdReading
 		config  sshConfig
@@ -391,12 +394,13 @@ func openSSHDConfig(ctx context.Context, path, dir string) (*sshdParser, []byte,
 		config:  sshConfig{global: map[string]sshSetting{}},
 		reading: includeChain[int]{limit: sshdIncludeLimit},
 		matched: map[sshdMatch]int{},
+		leads:   hostLeads(ctx),
 	}
 	root, name, err := fspath.Rooted(path)
 	if err != nil {
 		return p, nil, err
 	}
-	p.root, p.files = root, fspath.In(fspath.Host(ctx, root))
+	p.root, p.files = root, fspath.In(fspath.HostLeading(ctx, root, p.leads))
 	found, err := p.files.Find(name)
 	if err != nil {
 		return p, nil, err
@@ -637,7 +641,7 @@ func (p *sshdParser) within(pattern string) (string, error) {
 	if strings.HasPrefix(pattern, "~") {
 		return "", errors.New("sshd looks for it under the directory it was started in, which is not known")
 	}
-	whole := includePath(p.dir, pattern)
+	whole := p.leads(includePath(p.dir, pattern))
 	root, within, err := fspath.Rooted(whole)
 	if err == nil && !strings.EqualFold(root, p.root) {
 		p.away = append(p.away, placedPath{path: whole, reading: whole})

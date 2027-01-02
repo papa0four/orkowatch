@@ -7,6 +7,8 @@ package checker
 import (
 	"context"
 	"errors"
+	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,6 +41,7 @@ func TestShareJudge(t *testing.T) {
 		stopped = `C:\ProgramData\ssh\conf.d`
 	)
 	unread := errors.New("refused")
+	thisHost := func(server string) bool { return server == "localhost" }
 	settings := func(err error) func() (string, error) {
 		return func() (string, error) { return client, err }
 	}
@@ -54,7 +57,7 @@ func TestShareJudge(t *testing.T) {
 		reads, unread      string
 	}{
 		"a share named twice": {
-			judge: shareJudge{settings(nil), policy(nil)},
+			judge: shareJudge{settings(nil), policy(nil), thisHost},
 			placed: []placedPath{
 				{`\\192.0.2.9\share\a.conf`, `\\192.0.2.9\share\a.conf`},
 				{`\\192.0.2.9\SHARE\b.conf`, `C:\ProgramData\ssh\link.conf`},
@@ -64,16 +67,21 @@ func TestShareJudge(t *testing.T) {
 			reads:     `\\192.0.2.9\share\a.conf, C:\ProgramData\ssh\link.conf`,
 		},
 		"a drive letter": {
-			judge:  shareJudge{settings(nil), policy(nil)},
+			judge:  shareJudge{settings(nil), policy(nil), thisHost},
 			placed: []placedPath{{`Z:\x.conf`, `Z:\x.conf`}},
 			unread: `whether another machine serves it could not be determined: Z:\x.conf (the filesystem at Z:\ is ` + volumeUnknown + `)`,
 		},
+		"a share of this host that was not resolved": {
+			judge:  shareJudge{settings(nil), policy(nil), thisHost},
+			placed: []placedPath{{`\\localhost\share\a.conf`, `\\localhost\share\a.conf`}},
+			unread: `whether another machine serves it could not be determined: \\localhost\share\a.conf (the filesystem at \\localhost\share is ` + shareUnresolved + `)`,
+		},
 		"the volume that was walked": {
-			judge:  shareJudge{settings(unread), policy(unread)},
+			judge:  shareJudge{settings(unread), policy(unread), thisHost},
 			placed: []placedPath{{stopped, stopped}},
 		},
 		"settings that could not be read": {
-			judge:     shareJudge{settings(unread), policy(unread)},
+			judge:     shareJudge{settings(unread), policy(unread), thisHost},
 			placed:    []placedPath{{`\\192.0.2.9\share\a.conf`, `\\192.0.2.9\share\a.conf`}},
 			subject:   `\\192.0.2.9\share`,
 			protected: "the settings of the SMB client could not be read (refused); the hardened path policy could not be read (refused)",
@@ -102,6 +110,101 @@ func TestShareJudge(t *testing.T) {
 			facts[finding.FactServer] != "//192.0.2.9/share" || facts[finding.FactProtection] != tc.protected || facts[finding.FactSource] != tc.reads {
 			t.Errorf("%s: evidence %+v, want %s protected by %q and read by %q", name, held, tc.subject, tc.protected, tc.reads)
 		}
+	}
+}
+
+// A path that names a share of this host is the path under the directory the
+// share exports, with nothing of it reduced. It stays as it is where the
+// server is not this host, the share is not listed or exports no directory,
+// the listing is refused, the share is in a DFS tree, its flags cannot be
+// read, or the path holds two periods.
+func TestOwnSharesLocal(t *testing.T) {
+	refused := errors.New("refused")
+	shares := func(err error) ownShares {
+		return ownShares{
+			own: func(server string) bool { return strings.EqualFold(server, "localhost") },
+			dirs: func() (map[string]string, error) {
+				return map[string]string{"conf": `C:\exported\conf`, "c$": `C:\`, "ipc$": "", "tree": `C:\tree`, "unread": `C:\unread`}, err
+			},
+			flags: func(name string) (uint32, error) {
+				switch strings.ToLower(name) {
+				case "tree":
+					return shareInDFS, nil
+				case "unread":
+					return 0, refused
+				}
+				return 0, nil
+			},
+		}
+	}
+	for path, want := range map[string]string{
+		`\\localhost\conf\a.conf`:            `C:\exported\conf\a.conf`,
+		`//LOCALHOST/CONF/d/*.conf`:          `C:\exported\conf\d\*.conf`,
+		`\\?\UNC\localhost\conf\a.conf`:      `C:\exported\conf\a.conf`,
+		`\\localhost\conf`:                   `C:\exported\conf`,
+		`\\localhost\C$\ProgramData\ssh\x`:   `C:\ProgramData\ssh\x`,
+		`\\localhost\conf\.\a.conf`:          `C:\exported\conf\.\a.conf`,
+		`\\192.0.2.9\conf\a.conf`:            `\\192.0.2.9\conf\a.conf`,
+		`\\localhost\absent\a.conf`:          `\\localhost\absent\a.conf`,
+		`\\localhost\IPC$\a.conf`:            `\\localhost\IPC$\a.conf`,
+		`\\localhost\tree\a.conf`:            `\\localhost\tree\a.conf`,
+		`\\localhost\unread\a.conf`:          `\\localhost\unread\a.conf`,
+		`\\localhost\conf\..\a.conf`:         `\\localhost\conf\..\a.conf`,
+		`\\localhost\conf\d\..\..\..\a.conf`: `\\localhost\conf\d\..\..\..\a.conf`,
+		`C:\ProgramData\ssh\sshd_config`:     `C:\ProgramData\ssh\sshd_config`,
+		`conf.d\a.conf`:                      `conf.d\a.conf`,
+	} {
+		if got := shares(nil).local(path); got != want {
+			t.Errorf("local(%q) = %q, want %q", path, got, want)
+		}
+	}
+	const share = `\\localhost\conf\a.conf`
+	if got := shares(refused).local(share); got != share {
+		t.Errorf("with the listing refused local(%q) = %q, want it as it is", share, got)
+	}
+}
+
+// The host's own names are the loopback names, its computer name, and its
+// addresses, in any case, and no other name.
+func TestHostNames(t *testing.T) {
+	own := hostNames()
+	computer, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"localhost", "LocalHost", "127.0.0.1", "--1.ipv6-literal.net", strings.ToUpper(computer), strings.ToLower(computer)} {
+		if !own(name) {
+			t.Errorf("%q is not taken for this host", name)
+		}
+	}
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range addresses {
+		if network, ok := address.(*net.IPNet); ok && network.IP.To4() != nil && !own(network.IP.String()) {
+			t.Errorf("an address of this host is not taken for it")
+		}
+	}
+	for _, name := range []string{"", "192.0.2.9", "127.0.0.2", "localhost.", computer + ".", "files.example"} {
+		if own(name) {
+			t.Errorf("%q is taken for this host", name)
+		}
+	}
+}
+
+// The flags of a share this host exports are read, and those of one it does
+// not are an error.
+func TestShareFlags(t *testing.T) {
+	shares, err := sharesWithoutPaths()
+	if err != nil || len(shares) == 0 {
+		t.Skipf("this host lists no share: %v", err)
+	}
+	if _, err := shareFlags(shares[0].name); err != nil {
+		t.Errorf("the flags of %s: %v", shares[0].name, err)
+	}
+	if flags, err := shareFlags("ow-no-such-share"); err == nil {
+		t.Errorf("the flags of a share that is not there: %#x, want an error", flags)
 	}
 }
 
@@ -190,6 +293,42 @@ func TestHostSMBClientAndHardenedPaths(t *testing.T) {
 	}
 	if _, err := hardenedPaths(); err != nil {
 		t.Error(err)
+	}
+}
+
+// A configuration that includes a file through a share of this host, by an
+// Include or by a link, is read as the file it is: its settings are judged,
+// sshd is asked, and the rule on the network passes.
+func TestSSHDConfigurationOnAShareOfThisHost(t *testing.T) {
+	windowsHost := registry.OSContext{Platform: registry.PlatformWindows}
+	platform := sshdPlatformFor(windowsHost)
+	for _, by := range []string{"an Include", "a link"} {
+		dir := writeConfig(t, map[string]string{"inc.conf": "PermitRootLogin yes\n"})
+		volume := filepath.VolumeName(dir)
+		through := `\\localhost\` + strings.TrimSuffix(volume, ":") + "$" + dir[len(volume):] + `\inc.conf`
+		if hostLeads(t.Context())(through) == through {
+			t.Skipf("%s is not read as a path of this host here, which takes the share of the volume and a run Windows gives its directory to", through)
+		}
+		include := filepath.ToSlash(through)
+		if by == "a link" {
+			fileLink(t, through, filepath.Join(dir, "link.conf"))
+			include = "link.conf"
+		}
+		if err := os.WriteFile(filepath.Join(dir, "sshd_config"), []byte("Include "+include+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var asked int
+		host := sshdHost{
+			release: func(context.Context) (programRelease, error) { return programRelease{major: 9, minor: 5}, nil },
+			accepts: func(context.Context, string) sshdVerdict { asked++; return sshdVerdict{} },
+		}
+		r := newReport(checkIdentity{osCtx: windowsHost})
+		checkSSHDConfig(t.Context(), r, filepath.Join(dir, "sshd_config"), platform, host, Listeners{})
+		got := conditions(r)
+		if network, login := got[sshPathRules.network], got[ruleSSHRootLogin]; network.Result != finding.ResultPass || login.Result != finding.ResultFail || asked != 1 {
+			t.Errorf("by %s: the rule on the network %s (%s), root login %s (%s), sshd asked %d times; want pass, fail, and once",
+				by, network.Result, network.Reason, login.Result, login.Reason, asked)
+		}
 	}
 }
 

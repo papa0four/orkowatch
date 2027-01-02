@@ -434,7 +434,7 @@ is listed as the word.
 | `permissions_unix.go` | Unix | `UnixPermissionChecker`, the six rule keys, `checkCriticalPaths`, `ScanRootAccessible`, `scanFilesystem`, the walk (`fsWalk`), `classify`, `reportScan` |
 | `pathcontrol.go` | every | `controlledPaths`, which gathers each component of the paths a check reads once with what is looked for in it (`fspath.Sought`), `componentControl`, a platform's judgment of one, `networkJudge`, a platform's judgment of which of them another machine serves, `controlJudgment`, what they came to, and `pathRules`, the rules on them |
 | `mounts_network.go` | every | `mountTable`, whose `judge` says which of the components lie on a filesystem another machine serves, and `mountReach`, which follows an overlay or an alias to what is beneath it |
-| `shares_network_windows.go` | windows | `shareJudge`, which makes the mounts of that judgment from the volume each path names, `smbClient`, the SMB client's settings in effect, and `hardenedPaths` with `hardenedFor`, the Hardened UNC Paths policy and the entries of it that name a share |
+| `shares_network_windows.go` | windows | `shareJudge`, which makes the mounts of that judgment from the volume each path names, `smbClient`, the SMB client's settings in effect, and `hardenedPaths` with `hardenedFor`, the Hardened UNC Paths policy and the entries of it that name a share, and `ownShares` with `hostNames`, which read a share of this host as the directory it exports |
 | `pathcontrol_unix.go`, `pathcontrol_windows.go` | Unix; windows | `pathControl`, which judges a component by its owner and mode, with `hostOwner`; `aclControl`, which judges it by its access control list |
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
 | `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
@@ -452,7 +452,7 @@ is listed as the word.
 | `permissions_windows.go` | windows | `WindowsPermissionChecker`, its five rule keys, `plan`, `scanACLs`, `judgeGrants`, `checkNetworkShares` |
 | `volumes_windows.go` | windows | `readVolumes`, the kind of each volume, and `planVolumes`, which makes a `volumeScan` of them |
 | `acl_windows.go` | windows | `aclReader` and the broad principals a grant is judged by, and `aclRightsOf`, what a descriptor lets each account do |
-| `netapi_windows.go` | windows | The Network Management API calls, shared with the users check: `localShares` here |
+| `netapi_windows.go` | windows | The Network Management API calls, shared with the users check: `localShares`, `sharesWithPaths`, and `shareFlags` here |
 
 The path the check scans is `Options.FilePermsPath`, empty for the whole system.
 `effectiveRoot` resolves it. A root that cannot be resolved is `error` on every rule
@@ -517,6 +517,21 @@ them as they are in effect, a policy or the default of the edition among them, a
 release of Windows without a setting has no such property (`stateSMBClient`). Settings
 or a policy that cannot be read are said not to have been, and the share is still a
 finding. Evidence calls the mount a network share there (`servedMount`).
+
+A share of this host is no other machine's. `hostLeads` gives the parser `ownShares.local`,
+which reads a path that names one as the path under the directory the share exports, and
+the parser takes every `Include` through it (`sshdParser.within`) and every link through
+`fspath.HostLeading`, so the file is walked, read, and judged where it lies, and sshd is
+asked as for any local file. A server is this host by `hostNames`: `localhost`,
+`127.0.0.1`, `--1.ipv6-literal.net`, the computer's NetBIOS and DNS host names, and its
+IPv4 addresses, each of which was seen to reach the host's own SMB server on Windows 10.
+Any other name is another machine's, which is the side that reports. A path stays as it
+is, and its share is a mount that is not known (`shareUnresolved`), where the listing
+that carries the directories is refused, which it is to a run that is neither an
+administrator's nor of an account logged on at the host (`sharesWithPaths`), where the share exports no directory, where its
+flags say it is in a DFS tree (`shareFlags`, `shareInDFS`), which can lead to another
+server, and where the path holds two periods, which Windows takes before the share sees
+them. Nothing of a path is reduced.
 
 A critical path that is a link to nothing, or to itself, is
 not an absent path: the mode and owner rules are `error` and name the link

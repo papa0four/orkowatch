@@ -181,8 +181,14 @@ ssh.config_path_on_network:
     required, whether a guest logon without authentication is allowed,
     whether encryption is required, on a release of Windows that has the
     setting, and each entry of the Hardened UNC Paths policy that names the
-    share. A path on a drive letter other than that of the configuration is
-    reported as not determined, since a letter can be mapped to a share.
+    share. A share of this host, named by localhost, a loopback address, the
+    computer's name, or one of its addresses, is read as the directory it
+    exports, and the files under it are judged where they lie. That takes a
+    share that is in no DFS tree and a run Windows gives the directory of a
+    share to, which is one of an administrator or of an account logged on at
+    the host; any other share of this host is reported as not determined. So
+    is a path on a drive letter other than that of the configuration, since a
+    letter can be mapped to a share.
   impact: >
     Whoever controls the server, and every account that can write the share,
     decides what sshd reads: it can permit logins the host does not intend,

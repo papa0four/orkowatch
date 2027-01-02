@@ -356,6 +356,24 @@ func TestHostRefusesALinkThatLeadsOutFromUnderItsRoot(t *testing.T) {
 	}
 }
 
+// A link that holds another name the host has for a path under the root is
+// followed to that path, and the trail names it.
+func TestHostLeadingFollowsALinkByWhereItLeads(t *testing.T) {
+	_, elsewhere := planted(t)
+	inside, file := planted(t)
+	symlink(t, elsewhere, filepath.Join(inside, "out"))
+	leads := func(held string) string {
+		if held == elsewhere {
+			return file
+		}
+		return held
+	}
+	trail, err := Follow(HostLeading(t.Context(), inside, leads), "out")
+	if want := filepath.ToSlash(file[len(inside)+1:]); err != nil || trail.File != want {
+		t.Errorf("the walk leads to %q (%v), want %q", trail.File, err, want)
+	}
+}
+
 // The link a walk ends at for nothing is the one whose text names what is not
 // there, which is not the last link met where that text passes through
 // another link first.

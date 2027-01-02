@@ -27,6 +27,11 @@ const (
 // link or a directory in its place in a directory it cannot write.
 const fileCanLeadOn = false
 
+// hostLeads gives each path as it is: a Unix host has no other name for one.
+func hostLeads(context.Context) func(path string) string {
+	return func(path string) string { return path }
+}
+
 // servedMount is what a mount another machine serves is called in evidence.
 const servedMount = "network mount"
 

@@ -48,6 +48,7 @@ const (
 	membersLevelSID     = 0
 	shareLevelRemark    = 1
 	shareLevelPath      = 2
+	shareLevelFlags     = 1005
 
 	// shareTypeSpecial is STYPE_SPECIAL in SHARE_INFO_1.shi1_type: a share
 	// the system keeps for administration, such as ADMIN$, IPC$, and the
@@ -95,6 +96,11 @@ type (
 		lockoutThreshold         uint32
 	}
 
+	// shareInfo1005 is SHARE_INFO_1005, the flags of one share.
+	shareInfo1005 struct {
+		flags uint32
+	}
+
 	// localGroupMember0 is LOCALGROUP_MEMBERS_INFO_0.
 	localGroupMember0 struct {
 		sid *windows.SID
@@ -107,8 +113,9 @@ type (
 		remark *uint16
 	}
 
-	// shareInfo2 is SHARE_INFO_2, which adds the path a share exports and is
-	// given to an administrator alone.
+	// shareInfo2 is SHARE_INFO_2, which adds the path a share exports.
+	// Windows gives it to an account logged on at the host and to an
+	// administrator, and refuses it to any other.
 	shareInfo2 struct {
 		name   *uint16
 		kind   uint32
@@ -165,6 +172,7 @@ var (
 	procNetUserModalsGet        = netapi32.NewProc("NetUserModalsGet")
 	procNetLocalGroupGetMembers = netapi32.NewProc("NetLocalGroupGetMembers")
 	procNetShareEnum            = netapi32.NewProc("NetShareEnum")
+	procNetShareGetInfo         = netapi32.NewProc("NetShareGetInfo")
 )
 
 // errNoBuffer is the answer to a Network Management call that reported
@@ -336,7 +344,8 @@ func userModals[T any](level uintptr) (T, error) {
 
 // localShares enumerates the shares the host exports, with the path of each
 // where the run may read it: the level that carries the path is refused to a
-// run that is not an administrator's, which reads the shares without it.
+// run that is neither an administrator's nor of an account logged on at the
+// host, which reads the shares without it.
 func localShares() ([]windowsShare, error) {
 	shares, err := sharesWithPaths()
 	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
@@ -355,6 +364,27 @@ func sharesWithPaths() ([]windowsShare, error) {
 			special: s.kind&shareTypeSpecial != 0,
 		}
 	})
+}
+
+// shareFlags reads the flags of the share of this host called name.
+func shareFlags(name string) (uint32, error) {
+	share, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return 0, err
+	}
+	var buf *byte
+	status, _, _ := procNetShareGetInfo.Call(0, //nolint:errcheck // the third result is GetLastError, which this API does not set; status carries the outcome
+		uintptr(unsafe.Pointer(share)), shareLevelFlags, // #nosec G103 -- the share's name, which the call reads
+		uintptr(unsafe.Pointer(&buf))) // #nosec G103 -- out parameter receiving the buffer
+	if status != 0 {
+		return 0, fmt.Errorf("read the flags of share %s: %w", name, syscall.Errno(status))
+	}
+	defer freeNetBuffer(buf)
+	entries, err := netEntries[shareInfo1005](buf, 1)
+	if err != nil {
+		return 0, fmt.Errorf("read the flags of share %s: %w", name, err)
+	}
+	return entries[0].flags, nil
 }
 
 // sharesWithoutPaths reads the shares at the level any caller may read.

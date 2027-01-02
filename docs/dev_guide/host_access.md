@@ -165,7 +165,9 @@ Two rules judge a directory, and they differ on purpose:
   not there is `ErrNowhere`, which is also `fs.ErrNotExist` to `errors.Is`; links that
   lead back to one another are `ErrLoop`; and one that leads out from under the root
   read is `ErrOutside`, as an `Outside` that holds the text of the link for a reader that
-  has to say where it leads. `Trail.Dead` is the link a walk ended at with `ErrNowhere` or
+  has to say where it leads. `HostLeading` is `Host` with a function that says where the
+  text of a link leads on a host that has another name for a path, which the SSH check
+  gives on Windows for a share of the host itself. `Trail.Dead` is the link a walk ended at with `ErrNowhere` or
   `ErrLoop`, which is the one whose text names what is not there and not always the
   last link met, `Trail.Stopped` is the element the walk could not go on from, for a
   refusal or for no answer, `Trail.Absent` is the directory a name was not found in and what would be
