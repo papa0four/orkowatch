@@ -98,13 +98,13 @@ type (
 	// from: the first value in a block is the one used, so a second reading
 	// sets nothing. matched is the block of each Match line read. root is the
 	// volume the configuration is on, and files its files, each known by the
-	// file itself. away is each path off that volume an Include names.
-	// emptyDirectory is the platform's.
+	// file itself. away is each path off that volume an Include names, which
+	// leads to itself. emptyDirectory is the platform's.
 	sshdParser struct {
 		dir     string
 		root    string
 		files   *fspath.Files
-		away    []string
+		away    []placedPath
 		release sshdReading
 		config  sshConfig
 		reading includeChain[int]
@@ -362,14 +362,14 @@ func sshdPlatformFor(osCtx registry.OSContext) sshdPlatform {
 			emptyDirectory:    true,
 		}
 	case osCtx.Platform == registry.PlatformWindows:
-		return sshdPlatform{paths: pathRules{controlled: ruleSSHPathControlled}}
+		return sshdPlatform{paths: sshPathRules}
 	default:
 		return sshdPlatform{}
 	}
 }
 
 // sshPathRules are the rules on the paths sshd reads its configuration
-// through, where the platform defines both.
+// through.
 var sshPathRules = pathRules{controlled: ruleSSHPathControlled, network: "ssh.config_path_on_network"}
 
 // directives are the rules p's platform decides by a directive, the empty
@@ -640,24 +640,28 @@ func (p *sshdParser) within(pattern string) (string, error) {
 	whole := includePath(p.dir, pattern)
 	root, within, err := fspath.Rooted(whole)
 	if err == nil && !strings.EqualFold(root, p.root) {
-		p.away = append(p.away, whole)
+		p.away = append(p.away, placedPath{path: whole, reading: whole})
 		err = fmt.Errorf("it is not on %s, where the configuration is", p.root)
 	}
 	return within, err
 }
 
 // leaves are the paths off the parser's volume that sshd would open for the
-// configuration, each once: those an Include names, and those a link on the
-// way to an included file leads to. None of them is opened here.
-func (p *sshdParser) leaves() []string {
+// configuration, each with the path that leads to it: those an Include
+// names, and those a link in the path of a file it reads leads to. None of
+// them is opened here.
+func (p *sshdParser) leaves() []placedPath {
 	away := slices.Clone(p.away)
+	if p.files == nil {
+		return away
+	}
 	for walked := range p.files.Walks() {
 		var link fspath.Outside
 		if errors.As(walked.Err, &link) {
-			away = append(away, link.Text)
+			away = append(away, placedPath{path: link.Text, reading: fspath.HostPath(p.root, walked.Name)})
 		}
 	}
-	return distinct(away)
+	return away
 }
 
 // accepted asks sshd whether it accepts the configuration at path. sshd opens
@@ -665,9 +669,13 @@ func (p *sshdParser) leaves() []string {
 // runs as. So it is not asked where walkIncludes met one off the
 // configuration's volume, which a share on another machine is.
 func (p *sshdParser) accepted(ctx context.Context, host sshdHost, path string) sshdVerdict {
-	if away := p.leaves(); len(away) > 0 {
+	var away []string
+	for _, leaf := range p.leaves() {
+		away = append(away, leaf.path)
+	}
+	if len(away) > 0 {
 		return sshdVerdict{undetermined: fmt.Sprintf("sshd was not asked, since it would open %s, which is not on %s",
-			strings.Join(away, ", "), p.root)}
+			strings.Join(distinct(away), ", "), p.root)}
 	}
 	return host.accepts(ctx, path)
 }
@@ -748,9 +756,12 @@ func (p *sshdParser) judgePaths(ctx context.Context, r *report, rules pathRules)
 	if len(rules.keys()) == 0 {
 		return
 	}
-	controlled := newControlledPaths(hostPathControl(ctx), hostMounts(ctx))
+	controlled := newControlledPaths(hostPathControl(ctx), hostNetwork(ctx))
 	if p.files != nil {
 		controlled.addWalked(p.files, p.root)
+	}
+	for _, leaf := range p.leaves() {
+		controlled.place(leaf.path, leaf.reading)
 	}
 	for _, judged := range controlled.judgments(rules) {
 		judged.conclude(r, judged.rule)

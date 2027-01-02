@@ -227,7 +227,9 @@ Two rules judge a directory, and they differ on purpose:
   the same for a caller that keeps no `Files`. `Rooted` is the one place a path of the host
   is split into the root of its volume and the name under it: from the working
   directory where it is not absolute, as written on Unix, and as Windows resolves it
-  there (`filepath.Abs`). `HostPath` puts the two together again, as written.
+  there (`filepath.Abs`). `HostPath` puts the two together again, as written. On
+  Windows `Share` (`share_windows.go`) gives the server and the share a path names, from
+  its text alone, with either separator or through a device namespace.
   `FromRoot` and `Below` name what a configuration names, by a path from the root or by
   a name in a directory, with nothing reduced: a reader that used `path.Clean` or
   `path.Join` on such text would name another file where a link comes before two
@@ -380,6 +382,7 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `Trail.OnHost` | `internal/security/checker/pathcontrol.go` |
 | `fspath.FromRoot`, `Below` | `internal/security/checker` (`pamstack.go`, `openpam.go`, `krb5conf.go`) |
 | `fspath.HostPath` | `internal/security/checker` (`pathcontrol.go`, `ssh.go`) |
+| `fspath.Share` | `internal/security/checker/shares_network_windows.go` |
 | `fspath.Matching` | `internal/security/checker/openpam.go`, `pamunix_linux.go` |
 | `wildcard` | `internal/fspath/glob.go`, `internal/security/checker/sysctlconf.go`, `internal/bsdfilter/ipfw.go` |
 | `fspath.Cause` | `internal/security/checker`, `internal/osfingerprint/linuxrelease.go` |

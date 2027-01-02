@@ -432,8 +432,9 @@ is listed as the word.
 |---|---|---|
 | `permissions.go` | every | `PermissionChecker`, `scanWorkers`, `progressStep`, `ScanProgress`, `scanCounter` |
 | `permissions_unix.go` | Unix | `UnixPermissionChecker`, the six rule keys, `checkCriticalPaths`, `ScanRootAccessible`, `scanFilesystem`, the walk (`fsWalk`), `classify`, `reportScan` |
-| `pathcontrol.go` | every | `controlledPaths`, which gathers each component of the paths a check reads once with what is looked for in it (`fspath.Sought`), `componentControl`, a platform's judgment of one, `controlJudgment`, what they came to, and `pathRules`, the rules on them |
-| `mounts_network.go` | every | `controlledPaths.judgeMounts`, which of the components lie on a filesystem another machine serves, and `mountReach`, which follows an overlay or an alias to what is beneath it |
+| `pathcontrol.go` | every | `controlledPaths`, which gathers each component of the paths a check reads once with what is looked for in it (`fspath.Sought`), `componentControl`, a platform's judgment of one, `networkJudge`, a platform's judgment of which of them another machine serves, `controlJudgment`, what they came to, and `pathRules`, the rules on them |
+| `mounts_network.go` | every | `mountTable`, whose `judge` says which of the components lie on a filesystem another machine serves, and `mountReach`, which follows an overlay or an alias to what is beneath it |
+| `shares_network_windows.go` | windows | `shareJudge`, which makes the mounts of that judgment from the volume each path names, `smbClient`, the SMB client's settings in effect, and `hardenedPaths` with `hardenedFor`, the Hardened UNC Paths policy and the entries of it that name a share |
 | `pathcontrol_unix.go`, `pathcontrol_windows.go` | Unix; windows | `pathControl`, which judges a component by its owner and mode, with `hostOwner`; `aclControl`, which judges it by its access control list |
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
 | `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
@@ -481,8 +482,10 @@ the same way (`controlJudgment.conclude`).
 
 Who controls a file says nothing of one another machine serves, since its owner and mode
 are what that machine says they are. So each of those rules has a second beside it
-(`pathRules`, on Linux and FreeBSD): `controlledPaths.judgments` concludes both, and
-`judgeMounts` finds the mount each component lies on. The mount table is all it reads, and
+(`pathRules`, on Linux and FreeBSD, and for the SSH paths on Windows):
+`controlledPaths.judgments` concludes both, the second by the platform's `networkJudge`
+(`hostNetwork`). On Unix that is the mount table, whose
+`judge` finds the mount each component lies on. The mount table is all it reads, and
 it reads it after the walks, since a walk is what has an automounter make a mount. Three
 things are judged by their mount and not for who controls them (`controlledPaths.place`):
 the element a walk was stopped at (`Trail.Stopped`), so a mount whose server does not
@@ -497,6 +500,23 @@ disk image kept on a network mount is a local filesystem to the host, the layers
 container's root are mounts of its host, and a FUSE filesystem over other directories
 does not say which. Linux answers "no such file" where an automount fails, and lists no
 mount, so neither is that reported.
+
+Windows has no mount table to go by, and a path says where it is. `shareJudge.mounts`
+makes the table from the paths themselves, and the same `judge` goes by it. A path that
+`fspath.Share` reads a server and a share from is on a mount another machine serves, at
+the share, told by its text alone: nothing is resolved or opened. The volume of a
+component that was walked is this host's. Any other, as a drive letter a check did not
+walk, is one that is not known (`volumeUnknown`) and leaves the rule `error`, since a
+letter can be mapped to a share in the logon session of sshd and in no other. The paths
+off the walked volume come from `sshdParser.leaves` by `controlledPaths.place`. The
+`protection` of a share is what `smbClient` states of the host's SMB client and each
+entry of the Hardened UNC Paths policy that names the share (`hardenedFor`), as stored,
+since Windows takes each property from the most specific of them. The settings are asked
+of `MSFT_SmbClientConfiguration.GetConfiguration` through COM (`withWMI`), which gives
+them as they are in effect, a policy or the default of the edition among them, and a
+release of Windows without a setting has no such property (`stateSMBClient`). Settings
+or a policy that cannot be read are said not to have been, and the share is still a
+finding. Evidence calls the mount a network share there (`servedMount`).
 
 A critical path that is a link to nothing, or to itself, is
 not an absent path: the mode and owner rules are `error` and name the link
@@ -732,7 +752,8 @@ letter, or a link to either, and opening a share sends that account's credential
 server named. So `sshdParser.accepted` does not ask sshd where `sshdParser.leaves` holds a
 path off the configuration's volume: each one `within` refused, and each an `fspath.Outside`
 among the walks says a link leads to. The report says sshd was not asked and names the
-paths. None of them is opened. Otherwise `checkSSHDConfig` judges `PermitRootLogin` and
+paths. None of them is opened, and `judgePaths` places them for the rule on the network,
+each with the path that leads to it. Otherwise `checkSSHDConfig` judges `PermitRootLogin` and
 `PasswordAuthentication` (`sshJudge.directive`), and what `sshdPlatformFor` says the
 platform judges beyond them. Linux has rules for the two directives being unset
 (`rootLoginUnset`, `passwordAuthUnset`). FreeBSD states sshd's defaults there, judges

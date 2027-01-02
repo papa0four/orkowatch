@@ -27,6 +27,9 @@ const (
 // link or a directory in its place in a directory it cannot write.
 const fileCanLeadOn = false
 
+// servedMount is what a mount another machine serves is called in evidence.
+const servedMount = "network mount"
+
 // errOwnerUnknown is why a component whose owner cannot be read is not
 // judged.
 var errOwnerUnknown = errors.New("its owner could not be read")

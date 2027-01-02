@@ -25,10 +25,12 @@ type (
 		of(step fspath.Step, sought fspath.Sought) ([]finding.Fact, error)
 	}
 
-	// mountTable reads the host's mounts as its platform judges them, and is
-	// not asked for a rule the platform does not define. judged is false on a
-	// platform whose mounts are not read.
-	mountTable func() (mounts []mount, judged bool, err error)
+	// networkJudge is a platform's judgment of which of the paths gathered
+	// another machine serves. It is not asked for a rule the platform does
+	// not define.
+	networkJudge interface {
+		judge(c *controlledPaths) controlJudgment
+	}
 
 	// pathRules are the rules on the components of one check's paths: who
 	// controls one, and which lie on a filesystem another machine serves. A
@@ -54,7 +56,7 @@ type (
 	// are not reported.
 	controlledPaths struct {
 		control componentControl
-		mounts  mountTable
+		network networkJudge
 		order   []string
 		met     map[string]*pathComponent
 		cut     []string
@@ -89,20 +91,20 @@ func (p pathRules) keys() []registry.FindingKey {
 }
 
 // newControlledPaths returns no component yet, to be judged by control and by
-// the mounts.
-func newControlledPaths(control componentControl, mounts mountTable) *controlledPaths {
-	return &controlledPaths{control: control, mounts: mounts, met: map[string]*pathComponent{}}
+// network.
+func newControlledPaths(control componentControl, network networkJudge) *controlledPaths {
+	return &controlledPaths{control: control, network: network, met: map[string]*pathComponent{}}
 }
 
-// judgments are what each of rules comes to. The mounts are read here, after
-// the walks, since a walk is what has an automounter make one.
+// judgments are what each of rules comes to. The network is judged here,
+// after the walks, since a walk is what has an automounter make a mount.
 func (c *controlledPaths) judgments(rules pathRules) []pathJudgment {
 	var judged []pathJudgment
 	if rules.controlled != "" {
 		judged = append(judged, pathJudgment{c.judge(), rules.controlled})
 	}
 	if rules.network != "" {
-		judged = append(judged, pathJudgment{c.judgeMounts(), rules.network})
+		judged = append(judged, pathJudgment{c.network.judge(c), rules.network})
 	}
 	return judged
 }

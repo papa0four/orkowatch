@@ -62,7 +62,7 @@ func TestSavedSessions(t *testing.T) {
 }
 
 // sshRulesOfWindows is how many rules of the SSH check Windows defines.
-const sshRulesOfWindows = 5
+const sshRulesOfWindows = 6
 
 // On a host with the OpenSSH server, each of its rules rests on OpenSSH
 // for Windows; on one without it they do not apply and rest on nothing.

@@ -146,6 +146,88 @@ ssh.config_path_controlled:
     - source: NIST
       id: "AC-3"
 
+ssh.config_path_on_network:
+  title: "OpenSSH server configuration is on a network share"
+  severity: "HIGH"
+  cvss_score: 7.7
+  cvss_vector: "CVSS:4.0/AV:A/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+  rests_on:
+    components: [openssh-for-windows]
+  # A filesystem is recorded on Unix alone.
+  records:
+    mount: [description, filesystem, server, protection, source]
+  cwe: "CWE-15"
+  attack_techniques:
+    - id: "T1556"
+      basis:
+        - "NIST SI-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+    - id: "T1557"
+      basis:
+        - "NIST SI-7 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST SC-8 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+        - "NIST CM-6 maps to this technique (Center for Threat-Informed Defense, SP 800-53 Rev 5 to ATT&CK 16.1)"
+  description: >
+    The sshd service reads sshd_config and every file an Include directive
+    names. An Include directive names a path on a share, as
+    //server/share/file, or a symbolic link in the path of a file sshd reads
+    leads to one. On Windows 10 sshd was seen to read a file, and the files a
+    pattern matches, by either. The evidence names each such share, its
+    server, and the paths read through it. The share is told by the text of
+    the path alone: no name is resolved and nothing on it is opened, and sshd
+    is not asked whether it accepts the configuration, since it would open
+    the share to answer. Of the connection the evidence states the settings
+    of this host's SMB client as they are in effect: whether signing is
+    required, whether a guest logon without authentication is allowed,
+    whether encryption is required, on a release of Windows that has the
+    setting, and each entry of the Hardened UNC Paths policy that names the
+    share. A path on a drive letter other than that of the configuration is
+    reported as not determined, since a letter can be mapped to a share.
+  impact: >
+    Whoever controls the server, and every account that can write the share,
+    decides what sshd reads: it can permit logins the host does not intend,
+    name its own file of authorized keys for every account, or have sshd run
+    a command of its choosing. Where signing is not required, a message
+    changed on the network is not refused. Where a guest logon is allowed,
+    a server that proved nothing of itself is read from, without an error or
+    a prompt, and a guest logon is neither signed nor encrypted.
+  resolution: >
+    Keep the file on this host: copy it under C:\ProgramData\ssh, let only
+    SYSTEM and Administrators write to it, and remove the Include directive
+    or the link that led to the share. Where it has to stay on the share,
+    add a Hardened UNC Paths entry for the share that sets
+    RequireMutualAuthentication=1 and RequireIntegrity=1, and refuse guest
+    logons with Set-SmbClientConfiguration -EnableInsecureGuestLogons $false.
+    Then treat the server, and every account that can write the share, as
+    able to change this host.
+  references:
+    - source: NIST
+      id: "SI-7"
+    - source: NIST
+      id: "SC-8"
+    - source: NIST
+      id: "CM-6"
+    - source: URL
+      title: "Microsoft Learn: Overview of Server Message Block signing in Windows"
+      url: "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing-overview"
+      version: "page updated 2024-11-01"
+      verified: "2027-01-01"
+    - source: URL
+      title: "Microsoft Learn: Enable insecure guest logons in SMB2 and SMB3 for Windows client and Windows Server"
+      url: "https://learn.microsoft.com/en-us/windows-server/storage/file-server/enable-insecure-guest-logons-smb2-and-smb3"
+      version: "page updated 2026-02-16"
+      verified: "2027-01-01"
+    - source: URL
+      title: "Microsoft Learn: Set-SmbClientConfiguration"
+      url: "https://learn.microsoft.com/en-us/powershell/module/smbshare/set-smbclientconfiguration"
+      version: "page updated 2025-05-14"
+      verified: "2027-01-01"
+    - source: URL
+      title: "Microsoft Support: MS15-011: Vulnerability in Group Policy could allow remote code execution: February 10, 2015"
+      url: "https://support.microsoft.com/kb/3000483"
+      version: "published 2015-02-10"
+      verified: "2027-01-01"
+
 ssh.root_login_permitted:
   title: "SSH PermitRootLogin is not explicitly disabled"
   severity: "CRITICAL"

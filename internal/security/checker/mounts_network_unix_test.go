@@ -39,7 +39,7 @@ func judgedMounts(t *testing.T, fsys fs.ReadLinkFS, mounts mountTable, reads ...
 		trail, err := fspath.Follow(fsys, strings.TrimPrefix(read, "/"))
 		paths.add(read, trail.OnHost("/"), err)
 	}
-	return paths.judgeMounts()
+	return mounts.judge(paths)
 }
 
 // A mount another machine serves is reported once with the paths read
@@ -162,7 +162,7 @@ func TestCriticalPathOnItsOwnMount(t *testing.T) {
 	paths := newControlledPaths(testControl(), onRoot(share(file)))
 	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
 	pathJudge{regular: func(uint32) bool { return true }}.check(fspath.OnHost(t.Context()), criticalPath{path: file, expected: 0o644}, paths, newReport(checkIdentity{osCtx: linux}))
-	if held := paths.judgeMounts().held; len(held) != 1 || held[0].Subject != file {
+	if held := paths.network.judge(paths).held; len(held) != 1 || held[0].Subject != file {
 		t.Errorf("evidence %+v, want the mount at %s", held, file)
 	}
 	if slices.Contains(paths.order, file) {

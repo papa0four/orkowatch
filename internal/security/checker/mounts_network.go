@@ -29,6 +29,10 @@ const (
 var errMountsUnread = errors.New("this platform's is not read")
 
 type (
+	// mountTable reads the host's mounts as its platform judges them. judged
+	// is false on a platform whose mounts are not read.
+	mountTable func() (mounts []mount, judged bool, err error)
+
 	// mountReach gathers the mounts the files of a check lie on: those
 	// another machine serves, and those that could not be told not to be.
 	// Each is listed once, in the order met.
@@ -51,11 +55,11 @@ type (
 	}
 )
 
-// judgeMounts judges which of the components lie on a filesystem another
-// machine serves. The mount table is all that is read, so no server is asked
-// anything the walk did not ask it.
-func (c *controlledPaths) judgeMounts() controlJudgment {
-	mounts, judged, err := c.mounts()
+// judge implements networkJudge: which of the components lie on a filesystem
+// another machine serves. The mount table is all that is read, so no server
+// is asked anything the walk did not ask it.
+func (t mountTable) judge(c *controlledPaths) controlJudgment {
+	mounts, judged, err := t()
 	if err == nil && !judged {
 		err = errMountsUnread
 	}
@@ -173,7 +177,7 @@ func (l *reachedMounts) gather(at int, above string, reads []string, why string)
 // evidence states m, which a server elsewhere answers for, as the table
 // gives it.
 func (r *reachedMount) evidence(m mount) finding.Evidence {
-	what := "network mount"
+	what := servedMount
 	if len(r.above) > 0 {
 		what += " beneath the mount at " + strings.Join(r.above, ", ")
 	}
