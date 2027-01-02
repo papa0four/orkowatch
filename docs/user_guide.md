@@ -188,6 +188,19 @@ failed to install, `owatch data remove` with no terminal and no `--yes`, and `ow
 browse` with no terminal. `owatch` and `owatch data` with no command print their help
 and exit 0.
 
+On Linux, FreeBSD, OpenBSD, and NetBSD, a mounted filesystem that stops answering can keep
+a process that read it from ending. Where one of those kinds is mounted, as NFS on the BSDs
+or FUSE on Linux, owatch runs as two processes, so that it still ends with its report and its
+usual status. A second process that is stuck stays behind and is named on standard error:
+
+```
+owatch: process 1109 is held by a filesystem that does not answer; it ends once the filesystem answers or is unmounted
+```
+
+It holds neither the report nor the terminal, and there is nothing to do about it but what
+the message says. Ctrl+C gives a read that is stuck up to 30 seconds, and a second one ends
+owatch at once.
+
 ## What each audit check evaluates
 
 Each check judges the rules below, and each rule is reported as a condition with its
@@ -351,9 +364,9 @@ where the released beta was run.
   distributions it covers. On OpenBSD 8.0, `owatch osinfo`, `owatch listeners`, and
   the firewall check of `owatch audit` were run and work, and the other commands say what
   they can't do there. On an Intel Mac with macOS 15.8.5, the install script, `owatch
-  osinfo`, and the users check of `owatch audit` were run and work. NetBSD builds are
-  compiled and linted for every change and have not been run on a host, so their output is
-  unproven.
+  osinfo`, and the users check of `owatch audit` were run and work. On
+  NetBSD 11.1, `owatch data status` was run and works. The other commands have not been run
+  there, so their output is unproven.
 - **Network mounts.** The rules on network mounts go by the host's own mount
   table, on Linux and FreeBSD. They do not see that a disk image, a
   container's root, or a FUSE filesystem over other directories is itself

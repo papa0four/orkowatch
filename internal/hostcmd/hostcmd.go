@@ -5,7 +5,8 @@
 // PATH nor a variable of owatch's own environment chooses the program or steers
 // what it reports.
 // A program is named by its path, or found by its name in the system's own
-// directories, never through PATH. It is the one place owatch runs a program.
+// directories, never through PATH. It is the one place owatch runs a program of
+// the host.
 package hostcmd
 
 import (

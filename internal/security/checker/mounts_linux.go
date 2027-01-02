@@ -9,35 +9,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
 	"github.com/papa0four/orkowatch/internal/fspath"
-	"github.com/papa0four/orkowatch/internal/radix"
+	"github.com/papa0four/orkowatch/internal/mounttable"
 )
 
-// Where the kernel lists the mounts of this process's namespace and the
-// filesystem types it supports, and the layout of a mountinfo line as proc(5)
-// gives it: fixed fields, then optional ones up to a lone hyphen, then the
-// filesystem type.
 const (
-	mountInfoFile   = "/proc/self/mountinfo"
+	// Where the kernel lists the filesystem types it supports.
 	filesystemsFile = "/proc/filesystems"
-
-	mountInfoID       = 0
-	mountInfoParent   = 1
-	mountInfoDevice   = 2
-	mountInfoRoot     = 3
-	mountInfoPoint    = 4
-	mountInfoOptional = 6
-	mountInfoEnd      = "-"
-
-	// After the hyphen: the filesystem type, the source, and the options of
-	// the filesystem itself.
-	mountInfoType    = 1
-	mountInfoSource  = 2
-	mountInfoOptions = 3
 
 	// The two types FUSE registers, and the options the kernel writes for
 	// each of their mounts: the account that mounted it, and whether any
@@ -46,10 +27,6 @@ const (
 	fuseBlockType = "fuseblk"
 	fuseMounter   = "user_id="
 	fuseOpen      = "allow_other"
-
-	octalEscape = 3
-	byteBits    = 8
-	deviceBits  = 32
 )
 
 // nodevKinds judges the filesystem types that need no block device, which is
@@ -175,12 +152,11 @@ func readMounts() (mounts []mount, judged bool, err error) {
 	if err != nil {
 		return nil, true, err
 	}
-	table, err := os.ReadFile(mountInfoFile)
+	table, err := mounttable.Read()
 	if err != nil {
 		return nil, true, err
 	}
-	mounts, err = parseMountInfo(string(table), blockBacked(string(types)))
-	return mounts, true, err
+	return judgeMounts(table, blockBacked(string(types))), true, nil
 }
 
 // blockBacked returns the filesystem types /proc/filesystems lists without
@@ -197,16 +173,15 @@ func blockBacked(filesystems string) map[string]bool {
 
 // linuxKind judges a mount by its filesystem type, written type or
 // type.subtype, and for a FUSE mount by the options of the filesystem too.
-// served reports a FUSE mount, whatever it was judged.
-func linuxKind(fstype, options string, backed map[string]bool) (kind mountKind, served bool) {
+func linuxKind(fstype, options string, backed map[string]bool) mountKind {
 	base, subtype, _ := strings.Cut(fstype, ".")
 	switch {
 	case base == fuseType || base == fuseBlockType:
-		return fuseKind(base, subtype, options), true
+		return fuseKind(base, subtype, options)
 	case backed[base]:
-		return mountLocal, false
+		return mountLocal
 	}
-	return nodevKinds[base], false
+	return nodevKinds[base]
 }
 
 // fuseKind judges a FUSE mount by what the kernel itself records of it: who
@@ -284,7 +259,7 @@ func statedProtection(options string) string {
 func overlayLayers(point, options string) (layers []string, unread string) {
 	for option := range strings.SplitSeq(options, optionDivider) {
 		name, value, _ := strings.Cut(option, "=")
-		value = unescapeMountInfo(value)
+		value = mounttable.Unescape(value)
 		var named []string
 		switch name {
 		case "lowerdir":
@@ -333,20 +308,11 @@ func splitLayers(value string) []string {
 	return layers
 }
 
-// parseMountInfo reads a mountinfo table. A line it cannot read fails the
-// whole table rather than dropping a mount the scan would then walk into
-// unjudged.
-func parseMountInfo(table string, backed map[string]bool) ([]mount, error) {
-	var lines []mountInfoLine
-	for _, text := range strings.Split(table, "\n") {
-		if strings.TrimSpace(text) == "" {
-			continue
-		}
-		line, err := parseMountInfoLine(text, backed)
-		if err != nil {
-			return nil, err
-		}
-		lines = append(lines, line)
+// judgeMounts judges each mount of a table, and which of them another hides.
+func judgeMounts(table []mounttable.Entry, backed map[string]bool) []mount {
+	lines := make([]mountInfoLine, 0, len(table))
+	for _, entry := range table {
+		lines = append(lines, mountInfoLine{id: entry.ID, parent: entry.Parent, mount: judgeMount(entry, backed)})
 	}
 
 	mounts := make([]mount, 0, len(lines))
@@ -354,83 +320,26 @@ func parseMountInfo(table string, backed map[string]bool) ([]mount, error) {
 		line.hidden = hiddenMount(line, lines)
 		mounts = append(mounts, line.mount)
 	}
-	return mounts, nil
+	return mounts
 }
 
-// parseMountInfoLine reads one mount. The device is what stat reports for
-// files on the filesystem, so two mounts of one filesystem share it, and the
-// root is the directory of the filesystem the mount shows. The kernel puts one
-// space between fields and escapes a space, a tab, a newline, and a backslash
-// in a path, so any other white space is part of the path it is in.
-func parseMountInfoLine(text string, backed map[string]bool) (mountInfoLine, error) {
-	malformed := func(what string) (mountInfoLine, error) {
-		return mountInfoLine{}, fmt.Errorf("mountinfo: %s in %q", what, text)
-	}
-
-	fields := strings.Split(text, " ")
-	end := mountInfoOptional
-	for end < len(fields) && fields[end] != mountInfoEnd {
-		end++
-	}
-	if end+1 >= len(fields) {
-		return malformed("no filesystem type")
-	}
-
-	id, err := strconv.Atoi(fields[mountInfoID])
-	if err != nil {
-		return malformed("no mount identifier")
-	}
-	parent, err := strconv.Atoi(fields[mountInfoParent])
-	if err != nil {
-		return malformed("no parent identifier")
-	}
-	major, minor, ok := strings.Cut(fields[mountInfoDevice], ":")
-	high, errHigh := strconv.ParseUint(major, radix.Decimal, deviceBits)
-	low, errLow := strconv.ParseUint(minor, radix.Decimal, deviceBits)
-	if !ok || errHigh != nil || errLow != nil {
-		return malformed("no device")
-	}
-
-	fstype := fields[end+mountInfoType]
-	var source, options string
-	if end+mountInfoOptions < len(fields) {
-		source, options = unescapeMountInfo(fields[end+mountInfoSource]), fields[end+mountInfoOptions]
-	}
+// judgeMount judges one mount by its type and its options.
+func judgeMount(entry mounttable.Entry, backed map[string]bool) mount {
 	m := mount{
-		point:  unescapeMountInfo(fields[mountInfoPoint]),
-		fstype: fstype,
-		shows:  unescapeMountInfo(fields[mountInfoRoot]),
-		source: source,
-		fsid:   high<<deviceBits | low,
+		point:  entry.Point,
+		fstype: entry.Type,
+		shows:  entry.Root,
+		source: entry.Source,
+		fsid:   entry.Device,
+		kind:   linuxKind(entry.Type, entry.Options, backed),
 	}
-	m.kind, m.served = linuxKind(fstype, options, backed)
 	switch {
 	case m.kind == mountNetwork:
-		m.serves, m.protection = linuxServer(fstype, options), statedProtection(options)
-	case fstype == overlayType:
-		m.layers, m.layersUnread = overlayLayers(m.point, options)
+		m.serves, m.protection = linuxServer(m.fstype, entry.Options), statedProtection(entry.Options)
+	case m.fstype == overlayType:
+		m.layers, m.layersUnread = overlayLayers(m.point, entry.Options)
 	}
-	return mountInfoLine{id: id, parent: parent, mount: m}, nil
-}
-
-// unescapeMountInfo restores the characters the kernel writes as a backslash
-// and three octal digits so that a path holds no field separator.
-func unescapeMountInfo(field string) string {
-	if !strings.Contains(field, `\`) {
-		return field
-	}
-	var path strings.Builder
-	for i := 0; i < len(field); i++ {
-		if field[i] == '\\' && i+octalEscape < len(field) {
-			if code, err := strconv.ParseUint(field[i+1:i+1+octalEscape], radix.Octal, byteBits); err == nil {
-				path.WriteByte(byte(code))
-				i += octalEscape
-				continue
-			}
-		}
-		path.WriteByte(field[i])
-	}
-	return path.String()
+	return m
 }
 
 // hiddenMount reports whether the path a mount was made at no longer leads

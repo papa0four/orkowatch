@@ -5,6 +5,7 @@
 package checker
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +13,9 @@ import (
 	"testing"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
+	"github.com/papa0four/orkowatch/internal/treewalk"
 )
 
 // What another account can use in a ~/.ssh is reported with who can, and what
@@ -71,7 +74,7 @@ func TestSSHDirs(t *testing.T) {
 		chmod(t, dir, tc.dir)
 		chmod(t, home, tc.home)
 
-		s := sshDirs{groups: tc.groups}
+		s := sshDirs{host: fspath.Host(t.Context(), "/"), groups: tc.groups}
 		s.judge(account.Account{Name: "alice", UID: tc.owner, GID: gid, Home: home})
 		var got []string
 		for _, e := range s.found {
@@ -114,7 +117,7 @@ func TestSSHFileInAHomeThatAdmitsAGroup(t *testing.T) {
 		"a home shut to its group":    {permPrivateDir, permStandardFile, held("alice", "carol"), ""},
 	} {
 		chmod(t, home, tc.home)
-		s := sshDirs{groups: tc.groups}
+		s := sshDirs{host: fspath.Host(t.Context(), "/"), groups: tc.groups}
 		if got := s.exposedTo(key, tc.mode, uid, gid+fileGroup); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
 		}
@@ -129,7 +132,7 @@ func TestSSHDirsLeavesLinksAlone(t *testing.T) {
 	home := func(name string) account.Account {
 		return account.Account{Name: name, UID: uint32(os.Getuid()), Home: filepath.Join(base, name)} // #nosec G115 -- as above
 	}
-	for _, dir := range []string{"linked", "within/.ssh", "none", "away/.ssh", "served/.ssh"} {
+	for _, dir := range []string{"linked", "within/.ssh", "none", "away/.ssh"} {
 		if err := os.MkdirAll(filepath.Join(base, dir), permPrivateDir); err != nil {
 			t.Fatal(err)
 		}
@@ -143,19 +146,47 @@ func TestSSHDirsLeavesLinksAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := sshDirs{plan: scanPlan{
-		left:  []leftMount{{point: filepath.Join(base, "away"), reason: leftNetwork}},
-		apart: []string{filepath.Join(base, "served")},
+	s := sshDirs{host: fspath.Host(t.Context(), "/"), plan: scanPlan{
+		left: []leftMount{{point: filepath.Join(base, "away"), reason: leftNetwork}},
 	}}
-	for _, name := range []string{"linked", "within", "none", "away", "served", "file", "absent"} {
+	for _, name := range []string{"linked", "within", "none", "away", "file", "absent"} {
 		s.judge(home(name))
 	}
 	want := []string{
 		filepath.Join(base, "linked/.ssh"), filepath.Join(base, "within/.ssh/authorized_keys"),
-		filepath.Join(base, "away/.ssh"), filepath.Join(base, "served/.ssh"),
+		filepath.Join(base, "away/.ssh"),
 	}
 	if !slices.Equal(s.passed, want) || s.judged != 1 || s.unread != 0 || len(s.found) != 0 {
 		t.Errorf("left alone %q, want %q; judged %d, not read %d, found %+v", s.passed, want, s.judged, s.unread, s.found)
+	}
+}
+
+// quietAt is a host on which nothing at or under one name answers.
+type quietAt struct {
+	fs.ReadLinkFS
+	name string
+}
+
+func (q quietAt) Lstat(name string) (fs.FileInfo, error) {
+	if fspath.Within("/"+name, "/"+q.name) {
+		return nil, &fs.PathError{Op: "lstat", Path: name, Err: treewalk.ErrNoAnswer}
+	}
+	return q.ReadLinkFS.Lstat(name)
+}
+
+// A home whose filesystem does not answer leaves its account open, and the
+// accounts after it are judged.
+func TestSSHDirsPassesAHomeThatDoesNotAnswer(t *testing.T) {
+	base := t.TempDir()
+	s := sshDirs{host: quietAt{fspath.Host(t.Context(), "/"), fspath.FromRoot(filepath.Join(base, "stuck"))}}
+	for _, name := range []string{"stuck", "fine"} {
+		if err := os.MkdirAll(filepath.Join(base, name, ".ssh"), permPrivateDir); err != nil {
+			t.Fatal(err)
+		}
+		s.judge(account.Account{Name: name, UID: uint32(os.Getuid()), Home: filepath.Join(base, name)}) // #nosec G115 -- as above
+	}
+	if s.unread != 1 || s.judged != 1 {
+		t.Errorf("not read %d, judged %d, want one of each", s.unread, s.judged)
 	}
 }
 
@@ -191,7 +222,8 @@ func TestHoldsPrivateKey(t *testing.T) {
 		if err := os.WriteFile(path, []byte(content), permOwnerReadWrite); err != nil {
 			t.Fatal(err)
 		}
-		if got := holdsPrivateKey(path); got != want {
+		s := sshDirs{host: fspath.Host(t.Context(), "/")}
+		if got := s.holdsPrivateKey(path); got != want {
 			t.Errorf("%.40q: %t, want %t", content, got, want)
 		}
 	}
@@ -211,5 +243,17 @@ func chmod(t *testing.T, path string, mode os.FileMode) {
 	t.Helper()
 	if err := os.Chmod(path, mode); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPlanKeepsOff(t *testing.T) {
+	plan := planScan("/", []mount{
+		local("/", "/", fsRoot), local("/data", "/", fsDisk), local("/data2", "/", fsDisk),
+		{point: "/mnt/far", fstype: "nfs", shows: "/", fsid: fsSession, kind: mountNetwork},
+	})
+	for path, want := range map[string]bool{"/mnt/far": true, "/mnt/far/x": true, "/mnt": false, "/data/x": false, "/data2/x": false} {
+		if got := plan.keepsOff(path); got != want {
+			t.Errorf("keepsOff(%s) = %t, want %t", path, got, want)
+		}
 	}
 }

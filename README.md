@@ -314,7 +314,8 @@ The [full key reference](docs/reference/results_browser.md#keys) covers every de
 - **OpenBSD:** built from source, `osinfo` and `listeners` work on OpenBSD 8.0, and
   `audit` checks the firewall. The software list and the other audit checks aren't
   available there yet.
-- **NetBSD:** owatch can be built from source, but hasn't been run there.
+- **NetBSD:** built from source, `data status` works on NetBSD 11.1. The other commands
+  haven't been run there.
 
 The user guide lists [what owatch checks on each system, and what it
 can't](docs/user_guide.md#known-limitations).
