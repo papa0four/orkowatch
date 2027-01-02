@@ -177,7 +177,7 @@ func TestEmptyPasswordStatesItsServices(t *testing.T) {
 		accounts:      []userAccount{{username: "alice", uid: 1001, shell: "/bin/sh", password: passwordEmpty}},
 		emptyAdmitted: "login, su",
 	}
-	analyzeUsers(host, r)
+	analyzeUsers(host, shippedShells(host.accounts), r)
 
 	facts := map[string][]finding.Fact{}
 	for _, condition := range r.result.Conditions {

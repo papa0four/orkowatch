@@ -8,11 +8,12 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"path"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/papa0four/orkowatch/internal/account"
+	"github.com/papa0four/orkowatch/internal/fspath"
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
 )
@@ -241,20 +242,21 @@ func (u *UnixUserChecker) Check(ctx context.Context) finding.AuditResult {
 		return r.finish(ctx)
 	}
 
-	analyzeUsers(host, r)
+	analyzeUsers(host, judgeShells(host.accounts, fspath.OnHost(ctx).Follow), r)
 	return r.finish(ctx)
 }
 
 // analyzeUsers judges every account, then concludes the rules no account
 // tripped. A rule the reader could not see enough to judge is an error
 // rather than a pass: an unreadable credential store proves nothing about
-// the credentials in it.
-func analyzeUsers(host hostAccounts, r *report) {
+// the credentials in it. shells holds the verdict of each account's shell.
+func analyzeUsers(host hostAccounts, shells shellVerdicts, r *report) {
 	var (
 		regularUsers    []string
 		adminUsers      []string
 		suspiciousUsers []string
 	)
+	unrunnable := map[string]int{}
 
 	for _, user := range host.accounts {
 		details := fmt.Sprintf("%s (UID: %d, Shell: %s)", user.username, user.uid, user.shell)
@@ -274,7 +276,11 @@ func analyzeUsers(host hostAccounts, r *report) {
 			regularUsers = append(regularUsers, details)
 		}
 
-		judgeAccount(user, host.emptyAdmitted, r)
+		verdict := shells[user.shell]
+		if verdict.dead {
+			unrunnable[user.shell]++
+		}
+		judgeAccount(user, verdict, host.emptyAdmitted, r)
 	}
 
 	if host.credentialsUnread != "" {
@@ -291,6 +297,9 @@ func analyzeUsers(host hostAccounts, r *report) {
 
 	for _, warning := range host.warnings {
 		r.note(finding.SymbolWarning, "%s", warning)
+	}
+	for _, shell := range slices.Sorted(maps.Keys(unrunnable)) {
+		r.note(finding.SymbolInfo, "Shell %s leads to no file, so it gives no session (accounts that name it: %d)", shell, unrunnable[shell])
 	}
 
 	appendAccountSection(r, cmp.Or(host.adminHeading, defaultAdminHeading), finding.SymbolWarning, adminUsers)
@@ -329,7 +338,10 @@ func concludePrivilege(gaps []unjudged, r *report) {
 // other account, which is what passwd -S reports without the subprocess or
 // the privilege it demands. emptyAdmitted names the services that admit an
 // account with an empty password, and is stated on each such account.
-func judgeAccount(user userAccount, emptyAdmitted string, r *report) {
+// verdict is what the account's shell gives, and where it leads is stated
+// with the shell.
+func judgeAccount(user userAccount, verdict shellVerdict, emptyAdmitted string, r *report) {
+	led := fact(finding.FactLeadsTo, verdict.leads)
 	account := accountEvidence(user)
 
 	if user.uid == rootUID && user.username != "root" {
@@ -354,8 +366,8 @@ func judgeAccount(user userAccount, emptyAdmitted string, r *report) {
 	if user.password == passwordEmpty {
 		source := fact(finding.FactSource, user.passwordIn)
 		r.observed(platformRules.emptyPassword, accountEvidence(user, source, fact(finding.FactServices, emptyAdmitted)))
-		if isInteractiveShell(user.shell) {
-			r.observed(platformRules.emptyPasswordShell, accountEvidence(user, source))
+		if verdict.session() {
+			r.observed(platformRules.emptyPasswordShell, accountEvidence(user, led, source))
 		}
 	}
 
@@ -370,17 +382,17 @@ func judgeAccount(user userAccount, emptyAdmitted string, r *report) {
 		r.observed(platformRules.suMember, accountEvidence(user, fact(finding.FactGroup, user.suGroup)))
 	}
 
-	switch interactive := isInteractiveShell(user.shell); {
+	switch interactive := verdict.session(); {
 	case interactive && !user.isSystem:
-		r.observed(ruleLoginShell, account)
+		r.observed(ruleLoginShell, accountEvidence(user, led))
 	case interactive && !slices.Contains(platformRules.shellExempt, user.username):
-		r.observed(platformRules.systemShell, account)
+		r.observed(platformRules.systemShell, accountEvidence(user, led))
 	}
 
 	// A shell that refuses a login does not stop a service that asks only
 	// for the password, so a usable one is reported beside it.
 	usable := user.password == passwordSet || user.password == passwordEmpty
-	if usable && shellIs(user.shell, nologinShell) {
+	if usable && verdict.refuses == nologinShell {
 		r.observed(platformRules.nologinPassword, account)
 	}
 }
@@ -420,18 +432,4 @@ func isSuspiciousUser(user userAccount) bool {
 		strings.Contains(user.username, "tmp") ||
 		strings.Contains(user.username, "temp") ||
 		strings.Contains(user.username, "test")
-}
-
-// shellIs reports whether shell is one of programs in a system directory. A
-// program of the same name anywhere else is not known to be it.
-func shellIs(shell string, programs ...string) bool {
-	shell = path.Clean(shell)
-	return slices.Contains(systemBins, path.Dir(shell)) && slices.Contains(programs, path.Base(shell))
-}
-
-// isInteractiveShell reports whether shell gives a session. Every shell but a
-// refusing one does, whether or not it is thought secure, and so does an
-// empty field, which is /bin/sh.
-func isInteractiveShell(shell string) bool {
-	return !shellIs(shell, refusingShells...)
 }

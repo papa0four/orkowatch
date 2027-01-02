@@ -22,10 +22,11 @@ import (
 // of it.
 func TestMacJudgesTheRulesItDefines(t *testing.T) {
 	r := newReport(checkIdentity{osCtx: registry.DetectOS(t.Context())})
-	analyzeUsers(hostAccounts{accounts: []userAccount{
+	accounts := []userAccount{
 		{username: "_second", uid: rootUID, shell: "/usr/bin/false", isSystem: true},
 		{username: "alice", uid: minRegularUID, shell: "/bin/zsh", isAdmin: true, password: passwordEmpty},
-	}}, r)
+	}
+	analyzeUsers(hostAccounts{accounts: accounts}, shippedShells(accounts), r)
 
 	got := map[registry.FindingKey]finding.Result{}
 	for _, condition := range r.finish(context.Background()).Conditions {

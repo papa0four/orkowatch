@@ -830,6 +830,7 @@ no rule.
 |---|---|---|
 | `users.go` | every | `UserChecker` |
 | `users_unix.go` | Unix | `UnixUserChecker`, `hostAccounts`, `userAccount`, `platformRuleSet`, the rule keys declared for every Unix, `analyzeUsers`, `judgeAccount`, `hostRules`, `concludePrivilege` |
+| `shell_unix.go` | Unix | `shellVerdict`, `shellVerdicts`, `judgeShells`, `judgeShell`, `manyNamed`, `uutilsBin` |
 | `users_linux.go`, `users_freebsd.go` | linux, freebsd | `readHostAccounts`, `hostPAM`, `newHostPAM`, `platformRules`, `privilegeRules`, `privilegePrograms`, the credential store, and the UID range |
 | `users_darwin.go`, `users_otherbsd.go`, `pam_none.go` | darwin; openbsd, netbsd; all three | `readHostAccounts`, `regularAccount`, and a `hostPAM` that reads nothing; on darwin `membersOf`, `markedStates`, `statesIn`, and `stateOf` |
 | `pamunix.go`, `pamunix_linux.go` | linux, freebsd; linux | `checkPAMPaths`, `rulePAMPaths`, `readPAMUnix`, `applyNullok`, `nullokShips`; `applyHashMethod`, `installedPAMUnix`, `readEncryptMethods`, `pamUnixHashes` |
@@ -846,11 +847,21 @@ no rule.
 
 On Unix, `Check` reads the host's PAM configuration once (`newHostPAM`), runs
 `checkDirectoryClients`, states the programs the privilege rules rest on, reads the
-accounts with `readHostAccounts`, and judges them in `analyzeUsers`. `judgeAccount` judges one account against the shared rules and the
-platform's `platformRuleSet`. A shell refuses a session only where it is one of
-`refusingShells` in one of `systemBins` (`shellIs`), which is every refusing shell the
-supported systems were measured to ship; a program of the same name anywhere else is
-taken to give a session. The list of suspicious names matches a word anywhere in a
+accounts with `readHostAccounts`, walks each distinct shell path once with `judgeShells`,
+and judges the accounts in `analyzeUsers`. `judgeAccount` judges one account against the
+shared rules and the platform's `platformRuleSet`.
+
+`judgeShell` judges a shell by the file its path leads to and by its last element as
+written, the name `su`, `login`, and sshd run that file under. A path that leads to one of
+`refusingShells` in one of `systemBins`, or in `uutilsBin`, where Ubuntu 26.04 keeps
+`false` and `sync`, refuses a session under any name. A path named as a refusing shell
+that leads to one of `manyNamed` in a system directory refuses as well: `busybox`,
+`coreutils`, and `systemctl` act by the name they are run under, so the same file is a
+shell under another name. A path named as a refusing shell that leads to any other file
+gives a session, and the finding states the file as `leads_to`. A path that leads to no
+file gives none, since the system cannot run it, and `analyzeUsers` notes each such path
+once with the number of accounts that name it. A walk that did not finish, a shell that
+is not an absolute path, and an empty field give a session. The list of suspicious names matches a word anywhere in a
 name, and leaves out a system account the platform ships under such a name
 (`shippedNames`). Accounts that cannot be read are `error` on the account
 and privilege rules, and a credential store that cannot be read is `error` on

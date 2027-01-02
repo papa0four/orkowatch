@@ -45,6 +45,7 @@ const (
 	FactReach            FactName = "reach"
 	FactLocation         FactName = "location"
 	FactShell            FactName = "shell"
+	FactLeadsTo          FactName = "leads_to"
 	FactSource           FactName = "source"
 	FactState            FactName = "state"
 	FactValue            FactName = "value"
@@ -132,6 +133,7 @@ var (
 		FactReach:            {ReachRootOnly, ReachUndetermined, ReachUnsupported},
 		FactLocation:         {LocationTemporary, LocationHome},
 		FactShell:            nil,
+		FactLeadsTo:          nil,
 		FactSource:           nil,
 		FactState:            nil,
 		FactValue:            nil,

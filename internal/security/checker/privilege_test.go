@@ -94,7 +94,7 @@ func (h privilegeHost) judge(accounts []userAccount) (map[registry.FindingKey]fi
 	host := hostAccounts{accounts: slices.Clone(accounts)}
 	host.readPrivilege(context.Background(), src)
 	r := newReport(u.checkIdentity)
-	analyzeUsers(host, r)
+	analyzeUsers(host, shippedShells(host.accounts), r)
 	return conditions(r), r.result.Details, asked
 }
 
@@ -289,5 +289,32 @@ func TestReadPrivilegeUnsafeName(t *testing.T) {
 	}
 	if narrated := strings.Join(details, "\n"); !strings.Contains(narrated, `account "-x" has a name that is not passed to sudo`) {
 		t.Errorf("the report does not say the account was not asked about:\n%s", narrated)
+	}
+}
+
+// A shell that leads to no file is stated once, with the accounts that name
+// it, and where a refusing name leads is stated on the account's finding.
+func TestShellsThatLeadElsewhereAreStated(t *testing.T) {
+	accounts := []userAccount{
+		{username: "a", uid: 1001, shell: "/sbin/shutdown"},
+		{username: "b", uid: 1002, shell: "/sbin/shutdown"},
+		{username: "c", uid: 1003, shell: "/opt/l/nologin"},
+		{username: "d", uid: 1004, shell: "/nonexistent/sh"},
+	}
+	r := newReport(checkIdentity{osCtx: hostContext})
+	analyzeUsers(hostAccounts{accounts: accounts}, judgeShells(accounts, followIn(shellHost, new(int))), r)
+
+	const note = "[*] Shell /sbin/shutdown leads to no file, so it gives no session (accounts that name it: 2)"
+	if !slices.Contains(r.result.Details, note) {
+		t.Errorf("the details are %q, want %q among them", r.result.Details, note)
+	}
+	var found []finding.Evidence
+	for _, condition := range r.result.Conditions {
+		if registry.FindingKey(condition.Key) == ruleLoginShell {
+			found = condition.Evidence
+		}
+	}
+	if len(found) != 1 || found[0].Subject != "c" || !slices.Contains(found[0].Facts, fact(finding.FactLeadsTo, "/usr/bin/dash")) {
+		t.Errorf("the login shell rule has %+v, want account c alone, led to /usr/bin/dash", found)
 	}
 }
