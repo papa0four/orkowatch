@@ -186,9 +186,14 @@ ssh.config_path_on_network:
     exports, and the files under it are judged where they lie. That takes a
     share that is in no DFS tree and a run Windows gives the directory of a
     share to, which is one of an administrator or of an account logged on at
-    the host; any other share of this host is reported as not determined. So
-    is a path on a drive letter other than that of the configuration, since a
-    letter can be mapped to a share.
+    the host; any other share of this host is reported as not determined. A
+    drive letter belongs to a logon session. Where the sshd service runs as
+    LocalSystem and has a letter mapped to a share, a path on that letter is
+    read as the path on the share, and sshd is not asked of it, since the
+    audit's own logon session does not have the letter. A path on any other
+    drive letter than that of the configuration is reported as not
+    determined, a letter the service does not have among them, since it can
+    have had it when it read its configuration.
   impact: >
     Whoever controls the server, and every account that can write the share,
     decides what sshd reads: it can permit logins the host does not intend,

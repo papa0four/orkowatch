@@ -33,6 +33,17 @@ func TestServiceState(t *testing.T) {
 	}
 }
 
+// A service is run as the account the service manager gives, which for the
+// system account it was seen to write in more than one case, and a service
+// not registered has none.
+func TestServiceAccount(t *testing.T) {
+	for service, want := range map[string]string{"Winmgmt": systemAccount, "EventLog": `NT AUTHORITY\LocalService`, "owatch-no-such-service": ""} {
+		if account, err := serviceAccount(service); err != nil || !strings.EqualFold(account, want) {
+			t.Errorf("%s: %q, %v, want %q", service, account, err, want)
+		}
+	}
+}
+
 // The saved sessions are the subkeys of the key, by name and in order, and a
 // key that is not there holds none.
 func TestSavedSessions(t *testing.T) {

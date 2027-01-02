@@ -32,6 +32,12 @@ func hostLeads(context.Context) func(path string) string {
 	return func(path string) string { return path }
 }
 
+// hostSession gives each path as it is: a path names the same file to every
+// process of a Unix host the audit reads.
+func hostSession(context.Context) func(path string) string {
+	return func(path string) string { return path }
+}
+
 // servedMount is what a mount another machine serves is called in evidence.
 const servedMount = "network mount"
 

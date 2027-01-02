@@ -434,7 +434,7 @@ is listed as the word.
 | `permissions_unix.go` | Unix | `UnixPermissionChecker`, the six rule keys, `checkCriticalPaths`, `ScanRootAccessible`, `scanFilesystem`, the walk (`fsWalk`), `classify`, `reportScan` |
 | `pathcontrol.go` | every | `controlledPaths`, which gathers each component of the paths a check reads once with what is looked for in it (`fspath.Sought`), `componentControl`, a platform's judgment of one, `networkJudge`, a platform's judgment of which of them another machine serves, `controlJudgment`, what they came to, and `pathRules`, the rules on them |
 | `mounts_network.go` | every | `mountTable`, whose `judge` says which of the components lie on a filesystem another machine serves, and `mountReach`, which follows an overlay or an alias to what is beneath it |
-| `shares_network_windows.go` | windows | `shareJudge`, which makes the mounts of that judgment from the volume each path names, `smbClient`, the SMB client's settings in effect, and `hardenedPaths` with `hardenedFor`, the Hardened UNC Paths policy and the entries of it that name a share, and `ownShares` with `hostNames`, which read a share of this host as the directory it exports |
+| `shares_network_windows.go` | windows | `shareJudge`, which makes the mounts of that judgment from the volume each path names, `smbClient`, the SMB client's settings in effect, and `hardenedPaths` with `hardenedFor`, the Hardened UNC Paths policy and the entries of it that name a share, `ownShares` with `hostNames`, which read a share of this host as the directory it exports, and `sessionLetters` with `globalDevice`, which read a drive letter of the sshd service as the share it is mapped to |
 | `pathcontrol_unix.go`, `pathcontrol_windows.go` | Unix; windows | `pathControl`, which judges a component by its owner and mode, with `hostOwner`; `aclControl`, which judges it by its access control list |
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
 | `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
@@ -507,7 +507,7 @@ makes the table from the paths themselves, and the same `judge` goes by it. A pa
 the share, told by its text alone: nothing is resolved or opened. The volume of a
 component that was walked is this host's. Any other, as a drive letter a check did not
 walk, is one that is not known (`volumeUnknown`) and leaves the rule `error`, since a
-letter can be mapped to a share in the logon session of sshd and in no other. The paths
+letter can be mapped to a share. The paths
 off the walked volume come from `sshdParser.leaves` by `controlledPaths.place`. The
 `protection` of a share is what `smbClient` states of the host's SMB client and each
 entry of the Hardened UNC Paths policy that names the share (`hardenedFor`), as stored,
@@ -532,6 +532,23 @@ administrator's nor of an account logged on at the host (`sharesWithPaths`), whe
 flags say it is in a DFS tree (`shareFlags`, `shareInDFS`), which can lead to another
 server, and where the path holds two periods, which Windows takes before the share sees
 them. Nothing of a path is reduced.
+
+A drive letter belongs to a logon session, so the audit's own letters are not those of
+sshd. `hostSession` gives the parser `sessionLetters.share`, which the parser applies
+before `hostLeads` (`sshdParser.sessionLeads`). Where the sshd service runs as
+`LocalSystem` (`serviceAccount`), whose letters are those of the global namespace alone,
+and the device the letter names there (`globalDevice`, by `QueryDosDevice` of
+`Global\X:`) is an SMB share's, `\Device\LanmanRedirector\;X:<logon session>\server\share`,
+the path is read as the path on that share, and is then another machine's share or this
+host's own as any other. The form of the device is not documented: it was seen on
+Windows 10 and Windows 11, and any other leaves the path as written. So does a service
+under another account, an account that cannot be read, which it is to an administrator
+and to an account logged on at the host, and a letter the service does not have, since
+the service can have had it when it read its configuration. A path left as written is
+off the configuration's volume and leaves the rules `error`. sshd is not asked of a
+configuration that holds a path read this way (`sshdParser.sessioned`), since the audit
+would run it in a logon session that has another letter there or none. Evidence names
+the path as the configuration wrote it.
 
 A critical path that is a link to nothing, or to itself, is
 not an absent path: the mode and owner rules are `error` and name the link
@@ -677,7 +694,7 @@ an administrative share is `ruleAdminShare`, which rests on the component
 |---|---|---|
 | `ssh.go` | every | `SSHChecker`, the parser (`openSSHDConfig`, `sshdParser` and its `parse`, `splitSSHDLine`), `sshdHost`, `sshdAt`, `sshdVerdictOf`, `sshdRelease`, `sshdPlatform` and `sshdPlatformFor`, `checkSSHDConfig`, `sshJudge`, `sshdListening`, and the seven rule keys the configuration decides, three on every platform and four a platform names in its `sshdPlatform` |
 | `ssh_unix.go` | Unix | `UnixSSHChecker`, `sshdConfigPath`, `hostSSHD` |
-| `ssh_windows.go` | windows | `WindowsSSHChecker`, `ruleSSHDNotRunning`, `reportSSHDPresence`, `serviceState`, `sshdBinary`, `hostSSHD`, `checkPuTTY` |
+| `ssh_windows.go` | windows | `WindowsSSHChecker`, `ruleSSHDNotRunning`, `reportSSHDPresence`, `serviceState`, `serviceAccount`, `withService`, `sshdBinary`, `hostSSHD`, `checkPuTTY` |
 
 The configuration is read and judged by the same code on every platform.
 `openSSHDConfig` walks the path once through `fspath.Files` and reads the file the walk

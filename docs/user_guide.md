@@ -374,7 +374,10 @@ where the released beta was run.
   server is protected, which the report says. Where an automount fails the
   file reads as missing and no mount is listed, so none is reported. On
   Windows the rule on the sshd configuration goes by the share a path names
-  and opens nothing, and no other check there has such a rule.
+  and opens nothing, and no other check there has such a rule. A drive letter
+  belongs to a logon session, so a path on one is read as the share it is
+  mapped to only where the sshd service runs as LocalSystem and has that
+  letter; on any other drive letter it is reported as not determined.
 - **What is matched.** Installed packages on AlmaLinux, Alpine, CentOS Stream,
   Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle Linux, Red Hat
   Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu; the

@@ -100,18 +100,20 @@ type (
 	// volume the configuration is on, and files its files, each known by the
 	// file itself. leads is where a path leads on this host where it names
 	// one by another name the host has for it. away is each path off that
-	// volume an Include names, which leads to itself. emptyDirectory is the
-	// platform's.
+	// volume an Include names, which leads to itself. sessioned is each path
+	// the server reads by its own logon session as another than the audit's
+	// does. emptyDirectory is the platform's.
 	sshdParser struct {
-		dir     string
-		root    string
-		files   *fspath.Files
-		leads   func(path string) string
-		away    []placedPath
-		release sshdReading
-		config  sshConfig
-		reading includeChain[int]
-		matched map[sshdMatch]int
+		dir       string
+		root      string
+		files     *fspath.Files
+		leads     func(path string) string
+		away      []placedPath
+		sessioned []string
+		release   sshdReading
+		config    sshConfig
+		reading   includeChain[int]
+		matched   map[sshdMatch]int
 
 		emptyDirectory bool
 	}
@@ -394,8 +396,8 @@ func openSSHDConfig(ctx context.Context, path, dir string) (*sshdParser, []byte,
 		config:  sshConfig{global: map[string]sshSetting{}},
 		reading: includeChain[int]{limit: sshdIncludeLimit},
 		matched: map[sshdMatch]int{},
-		leads:   hostLeads(ctx),
 	}
+	p.leads = p.sessionLeads(hostSession(ctx), hostLeads(ctx))
 	root, name, err := fspath.Rooted(path)
 	if err != nil {
 		return p, nil, err
@@ -408,6 +410,18 @@ func openSSHDConfig(ctx context.Context, path, dir string) (*sshdParser, []byte,
 	p.reading.enter(found.File, outsideMatch)
 	main, err := p.files.Read(found)
 	return p, main, err
+}
+
+// sessionLeads is where a path leads: as session reads it, which is kept
+// where it is not as written, and then as local does.
+func (p *sshdParser) sessionLeads(session, local func(path string) string) func(path string) string {
+	return func(path string) string {
+		seen := session(path)
+		if seen != path {
+			p.sessioned = append(p.sessioned, path)
+		}
+		return local(seen)
+	}
 }
 
 // parse reads main, the configuration at path, and every file it includes,
@@ -641,10 +655,11 @@ func (p *sshdParser) within(pattern string) (string, error) {
 	if strings.HasPrefix(pattern, "~") {
 		return "", errors.New("sshd looks for it under the directory it was started in, which is not known")
 	}
-	whole := p.leads(includePath(p.dir, pattern))
+	written := includePath(p.dir, pattern)
+	whole := p.leads(written)
 	root, within, err := fspath.Rooted(whole)
 	if err == nil && !strings.EqualFold(root, p.root) {
-		p.away = append(p.away, placedPath{path: whole, reading: whole})
+		p.away = append(p.away, placedPath{path: whole, reading: written})
 		err = fmt.Errorf("it is not on %s, where the configuration is", p.root)
 	}
 	return within, err
@@ -671,7 +686,8 @@ func (p *sshdParser) leaves() []placedPath {
 // accepted asks sshd whether it accepts the configuration at path. sshd opens
 // every file the configuration includes to answer, as the account the audit
 // runs as. So it is not asked where walkIncludes met one off the
-// configuration's volume, which a share on another machine is.
+// configuration's volume, which a share on another machine is, or read a
+// path as the server's logon session alone has it.
 func (p *sshdParser) accepted(ctx context.Context, host sshdHost, path string) sshdVerdict {
 	var away []string
 	for _, leaf := range p.leaves() {
@@ -680,6 +696,10 @@ func (p *sshdParser) accepted(ctx context.Context, host sshdHost, path string) s
 	if len(away) > 0 {
 		return sshdVerdict{undetermined: fmt.Sprintf("sshd was not asked, since it would open %s, which is not on %s",
 			strings.Join(distinct(away), ", "), p.root)}
+	}
+	if len(p.sessioned) > 0 {
+		return sshdVerdict{undetermined: fmt.Sprintf("sshd was not asked, since the server reads %s by its own logon session, which is not the audit's",
+			strings.Join(distinct(p.sessioned), ", "))}
 	}
 	return host.accepts(ctx, path)
 }

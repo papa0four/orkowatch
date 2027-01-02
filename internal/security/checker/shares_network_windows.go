@@ -58,6 +58,24 @@ const (
 
 	// parentName is the name that leads up from a directory.
 	parentName = ".."
+
+	// systemAccount is what the service manager gives as the account of a
+	// service that runs as LocalSystem, whose drive letters are those of the
+	// global namespace and of no logon session.
+	systemAccount = "LocalSystem"
+
+	// globalNames begins the name of a device in the global namespace, which
+	// Windows 10 was seen to answer QueryDosDevice by.
+	globalNames = `Global\`
+
+	// redirectorDevice begins the device of a drive letter mapped to an SMB
+	// share, followed by the letter, the logon session that mapped it in
+	// hexadecimal, and the server and share. Windows 10 and Windows 11 were
+	// seen to give it.
+	redirectorDevice = `\Device\LanmanRedirector\;`
+
+	// sessionDigits are the digits a logon session is written in.
+	sessionDigits = "0123456789abcdefABCDEF"
 )
 
 type (
@@ -83,6 +101,14 @@ type (
 		flags func(name string) (uint32, error)
 	}
 
+	// sessionLetters reads a path on a drive letter as the sshd service has
+	// it. account gives the account the service runs as, and global the
+	// device a drive letter names in the global namespace.
+	sessionLetters struct {
+		account func() (string, error)
+		global  func(letter string) (string, error)
+	}
+
 	// smbSetting is a setting of the SMB client that decides what a server
 	// is trusted with, and what it is stated as where it is on and off.
 	smbSetting struct{ property, on, off string }
@@ -93,7 +119,7 @@ type (
 // host that was not read as its directory, for the judgment to say why
 // neither is judged.
 const (
-	volumeUnknown   = "not known to be this host's, as a drive letter can be mapped to a share"
+	volumeUnknown   = "not determined to be a disk of this host, as a drive letter can be mapped to a share"
 	shareUnresolved = "a share of this host whose directory was not determined"
 )
 
@@ -120,6 +146,56 @@ func hostNetwork(ctx context.Context) networkJudge {
 // host it is, so what sshd reads through the share is judged where it lies.
 func hostLeads(ctx context.Context) func(path string) string {
 	return ownShares{own: hostNames(), dirs: sync.OnceValues(func() (map[string]string, error) { return shareDirs(ctx) }), flags: shareFlags}.local
+}
+
+// hostSession reads a path on a drive letter the sshd service has mapped to
+// a share as the path on that share, which the audit's own logon session
+// does not say.
+func hostSession(context.Context) func(path string) string {
+	return sessionLetters{account: sync.OnceValues(func() (string, error) { return serviceAccount(sshdService) }), global: globalDevice}.share
+}
+
+// globalDevice is the device a drive letter names in the global namespace,
+// its current mapping, which Windows gives first.
+func globalDevice(letter string) (string, error) {
+	name, err := windows.UTF16PtrFromString(globalNames + letter)
+	if err != nil {
+		return "", err
+	}
+	device := make([]uint16, windows.MAX_LONG_PATH)
+	if _, err := windows.QueryDosDevice(name, &device[0], uint32(len(device))); err != nil { // #nosec G115 -- a fixed length
+		return "", err
+	}
+	return windows.UTF16ToString(device), nil
+}
+
+// share is the path on a share that path is, where its drive letter is one
+// the system account has mapped to a share and sshd's service runs as that
+// account, and path itself otherwise. A drive letter belongs to a logon
+// session, and the system account has those of the global namespace alone.
+// A letter the service does not have now is left as it is, since it can have
+// had it when it read its configuration, and so is one under any other
+// account and one whose device is not an SMB share's.
+func (l sessionLetters) share(path string) string {
+	letter := filepath.VolumeName(path)
+	if len(letter) != len("C:") || !filepath.IsAbs(path) {
+		return path
+	}
+	if account, err := l.account(); err != nil || !strings.EqualFold(account, systemAccount) {
+		return path
+	}
+	device, err := l.global(letter)
+	mapped, redirected := strings.CutPrefix(device, redirectorDevice)
+	session, share, found := strings.Cut(mapped, string(filepath.Separator))
+	if err != nil || !redirected || !found || len(session) == len(letter) || !strings.EqualFold(session[:min(len(session), len(letter))], letter) ||
+		strings.Trim(session[len(letter):], sessionDigits) != "" {
+		return path
+	}
+	share = `\\` + share
+	if _, _, named := fspath.Share(share); !named {
+		return path
+	}
+	return share + filepath.FromSlash(path[len(letter):])
 }
 
 // hostNames reports whether a server name is this host's: a loopback name,
@@ -206,9 +282,9 @@ func (j shareJudge) judge(c *controlledPaths) controlJudgment {
 // another machine serves, with what protects the connection to it, a volume
 // a check walked as this host's, and any other as one that is not known. A
 // share of this host is here only where hostLeads did not read it as its
-// directory, and is not known either. A
-// drive letter can be mapped to a share in the logon session of sshd and in
-// no other, so one that was not walked is not taken for a disk of this host.
+// directory, and is not known either. A drive letter the service was seen
+// to have mapped to a share is a share here already, and any other that was
+// not walked is not taken for a disk of this host.
 func (j shareJudge) mounts(c *controlledPaths) []mount {
 	var mounts []mount
 	var protect func(server, name string) string

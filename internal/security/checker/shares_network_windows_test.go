@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +19,7 @@ import (
 
 	"github.com/papa0four/orkowatch/internal/security/finding"
 	"github.com/papa0four/orkowatch/internal/security/registry"
+	"github.com/papa0four/orkowatch/internal/winfolder"
 )
 
 // factsOf are the facts of one evidence entry by name.
@@ -393,5 +395,138 @@ func TestSSHDConfigurationOnANetworkShare(t *testing.T) {
 		if len(got.Evidence) != 1 || got.Evidence[0].Subject != `\\192.0.2.9\share` {
 			t.Errorf("%s: evidence %+v, want the share", name, got.Evidence)
 		}
+	}
+}
+
+// A path on a drive letter is the path on the share the letter is mapped to
+// where sshd's service runs as the system account and the letter's device in
+// the global namespace is an SMB share's. It stays as written under another
+// account, where the account or the device cannot be read, where the service
+// has no such letter, and where the device is a disk's or of a form not seen.
+func TestSessionLettersShare(t *testing.T) {
+	refused := errors.New("refused")
+	devices := map[string]string{
+		"Y:": `\Device\LanmanRedirector\;Y:00000000000003e7\192.0.2.9\share`,
+		"X:": `\Device\LanmanRedirector\;X:00000000000003e7\192.0.2.9\share\deep`,
+		"D:": `\Device\HarddiskVolume4`,
+		"W:": `\Device\WebDavRedirector\;W:00000000000003e7\192.0.2.9\share`,
+		"V:": `\Device\LanmanRedirector\;Y:00000000000003e7\192.0.2.9\share`,
+		"U:": `\Device\LanmanRedirector\;U:session\192.0.2.9\share`,
+		"T:": `\Device\LanmanRedirector\;T:\192.0.2.9\share`,
+		"S:": `\Device\LanmanRedirector\;S:00000000000003e7\192.0.2.9`,
+		"R:": `\Device\LanmanRedirector\;R:00000000000003e7`,
+		"P:": `P:00000000000003e7\192.0.2.9\share`,
+	}
+	letters := func(account string, err error) sessionLetters {
+		return sessionLetters{
+			account: func() (string, error) { return account, err },
+			global: func(letter string) (string, error) {
+				if len(letter) != len("C:") {
+					t.Errorf("the device of %q was asked for, which is no drive letter", letter)
+				}
+				if device, mapped := devices[strings.ToUpper(letter)]; mapped {
+					return device, nil
+				}
+				return "", windows.ERROR_FILE_NOT_FOUND
+			},
+		}
+	}
+	system := letters("localSystem", nil)
+	for path, want := range map[string]string{
+		`Y:\inc.conf`:        `\\192.0.2.9\share\inc.conf`,
+		`y:/d/*.conf`:        `\\192.0.2.9\share\d\*.conf`,
+		`X:\inc.conf`:        `\\192.0.2.9\share\deep\inc.conf`,
+		`Y:inc.conf`:         `Y:inc.conf`,
+		`\\?\Y:\inc.conf`:    `\\?\Y:\inc.conf`,
+		`D:\inc.conf`:        `D:\inc.conf`,
+		`W:\inc.conf`:        `W:\inc.conf`,
+		`V:\inc.conf`:        `V:\inc.conf`,
+		`U:\inc.conf`:        `U:\inc.conf`,
+		`T:\inc.conf`:        `T:\inc.conf`,
+		`S:\inc.conf`:        `S:\inc.conf`,
+		`R:\inc.conf`:        `R:\inc.conf`,
+		`P:\inc.conf`:        `P:\inc.conf`,
+		`Q:\inc.conf`:        `Q:\inc.conf`,
+		`\\192.0.2.9\s\a`:    `\\192.0.2.9\s\a`,
+		`C:\ProgramData\ssh`: `C:\ProgramData\ssh`,
+	} {
+		if got := system.share(path); got != want {
+			t.Errorf("%s: %s, want %s", path, got, want)
+		}
+	}
+	for name, other := range map[string]sessionLetters{
+		"another account":            letters(`NT AUTHORITY\LocalService`, nil),
+		"no service":                 letters("", nil),
+		"an account that is refused": letters("LocalSystem", refused),
+	} {
+		if got := other.share(`Y:\inc.conf`); got != `Y:\inc.conf` {
+			t.Errorf("%s: %s, want the path as written", name, got)
+		}
+	}
+}
+
+// The system drive names a device in the global namespace that is no SMB
+// share's, and a letter no drive has names none.
+func TestGlobalDevice(t *testing.T) {
+	system, err := winfolder.System.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, err := globalDevice(filepath.VolumeName(system))
+	if err != nil || !strings.HasPrefix(device, `\Device\`) || strings.HasPrefix(device, redirectorDevice) {
+		t.Errorf("the system drive: %q, %v", device, err)
+	}
+	if device, err := globalDevice(unusedDrive(t)); !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || device != "" {
+		t.Errorf("a letter no drive has: %q, %v", device, err)
+	}
+}
+
+// An Include on a letter the service has mapped to a share is placed on the
+// share, and named as the configuration wrote it.
+func TestIncludeOnAMappedLetterIsPlacedAsWritten(t *testing.T) {
+	dir := writeConfig(t, map[string]string{"sshd_config": ""})
+	p, _, err := openSSHDConfig(t.Context(), filepath.Join(dir, "sshd_config"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.leads = sessionLetters{
+		account: func() (string, error) { return systemAccount, nil },
+		global: func(string) (string, error) {
+			return `\Device\LanmanRedirector\;Y:00000000000003e7\192.0.2.9\share`, nil
+		},
+	}.share
+	if _, err := p.within("/Y:/inc.conf"); err == nil {
+		t.Error("an Include on a share was taken to be on the configuration's volume")
+	}
+	if got, want := p.leaves(), []placedPath{{path: `\\192.0.2.9\share\inc.conf`, reading: `Y:\inc.conf`}}; !slices.Equal(got, want) {
+		t.Errorf("leaves %+v, want %+v", got, want)
+	}
+}
+
+// sshd is not asked of a configuration the service reads by a drive letter
+// of its own, since the audit's logon session has another letter or none
+// there, even where the letter leads back onto the configuration's volume.
+func TestSSHDIsNotAskedOfALetterOfTheService(t *testing.T) {
+	dir := writeConfig(t, map[string]string{"sshd_config": "", "inc.conf": ""})
+	drive := unusedDrive(t)
+	host := sshdHost{accepts: func(context.Context, string) sshdVerdict {
+		t.Error("sshd was asked")
+		return sshdVerdict{}
+	}}
+	p, _, err := openSSHDConfig(t.Context(), filepath.Join(dir, "sshd_config"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.leads = p.sessionLeads(func(path string) string {
+		if rest, on := strings.CutPrefix(path, drive); on {
+			return dir + rest
+		}
+		return path
+	}, func(path string) string { return path })
+	if _, err := p.within("/" + drive + "/inc.conf"); err != nil {
+		t.Fatalf("an Include that leads onto the volume: %v", err)
+	}
+	if verdict := p.accepted(t.Context(), host, filepath.Join(dir, "sshd_config")); !strings.Contains(verdict.undetermined, drive+`\inc.conf`) {
+		t.Errorf("verdict %+v, want sshd not asked for the letter", verdict)
 	}
 }
