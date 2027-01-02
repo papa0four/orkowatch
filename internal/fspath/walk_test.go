@@ -349,8 +349,28 @@ func TestHostRefusesALinkThatLeadsOutFromUnderItsRoot(t *testing.T) {
 	_, file := planted(t)
 	inside, _ := planted(t)
 	symlink(t, file, filepath.Join(inside, "out"))
-	if _, err := Follow(Host(t.Context(), inside), "out"); !errors.Is(err, ErrOutside) {
-		t.Errorf("a link out of the root = %v, want ErrOutside", err)
+	_, err := Follow(Host(t.Context(), inside), "out")
+	var link Outside
+	if !errors.Is(err, ErrOutside) || !errors.As(err, &link) || link.Text != file {
+		t.Errorf("a link out of the root = %v holding %q, want ErrOutside holding %q", err, link.Text, file)
+	}
+}
+
+// A link that holds another name the host has for a path under the root is
+// followed to that path, and the trail names it.
+func TestHostLeadingFollowsALinkByWhereItLeads(t *testing.T) {
+	_, elsewhere := planted(t)
+	inside, file := planted(t)
+	symlink(t, elsewhere, filepath.Join(inside, "out"))
+	leads := func(held string) string {
+		if held == elsewhere {
+			return file
+		}
+		return held
+	}
+	trail, err := Follow(HostLeading(t.Context(), inside, leads), "out")
+	if want := filepath.ToSlash(file[len(inside)+1:]); err != nil || trail.File != want {
+		t.Errorf("the walk leads to %q (%v), want %q", trail.File, err, want)
 	}
 }
 

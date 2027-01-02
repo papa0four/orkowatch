@@ -221,7 +221,7 @@ finding definitions for NetBSD; the audit cannot report findings on this platfor
 |---|---|---|---|---|
 | `ssh.config_not_found`: no sshd configuration file was found | yes | yes | yes | MEDIUM |
 | `ssh.config_path_controlled`: the sshd configuration, a file it includes, or a path component (parent directory) of either is owned by an account other than root, or is writable by everyone or by a group with regular accounts in it; on Windows, an account other than SYSTEM, Administrators, and TrustedInstaller owns or can change one, or can create one that is missing | yes | yes | yes | HIGH |
-| `ssh.config_path_on_network`: the sshd configuration, a file it includes, or a path component (parent directory) of either is on a network mount | yes | yes | | HIGH |
+| `ssh.config_path_on_network`: the sshd configuration, a file it includes, or a path component (parent directory) of either is on a network mount; on Windows, an Include or a link leads to a network share | yes | yes | yes | HIGH |
 | `ssh.root_login_permitted`: PermitRootLogin is not disabled | yes | yes | yes | CRITICAL |
 | `ssh.password_auth_enabled`: password authentication is enabled | yes | yes | yes | HIGH |
 | `ssh.permit_root_login_not_set`: PermitRootLogin is absent | yes | | | HIGH |
@@ -372,9 +372,12 @@ where the released beta was run.
   container's root, or a FUSE filesystem over other directories is itself
   kept on a network mount, and FreeBSD does not state how the connection to a
   server is protected, which the report says. Where an automount fails the
-  file reads as missing and no mount is listed, so none is reported. A Windows
-  share is not
-  reported.
+  file reads as missing and no mount is listed, so none is reported. On
+  Windows the rule on the sshd configuration goes by the share a path names
+  and opens nothing, and no other check there has such a rule. A drive letter
+  belongs to a logon session, so a path on one is read as the share it is
+  mapped to only where the sshd service runs as LocalSystem and has that
+  letter; on any other drive letter it is reported as not determined.
 - **What is matched.** Installed packages on AlmaLinux, Alpine, CentOS Stream,
   Debian, Fedora, FreeBSD, openSUSE Leap and Tumbleweed, Oracle Linux, Red Hat
   Enterprise Linux, Rocky Linux, SUSE Linux Enterprise Server, and Ubuntu; the

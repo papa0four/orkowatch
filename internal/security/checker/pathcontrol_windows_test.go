@@ -219,7 +219,7 @@ func (h aclHost) junction(name, target, list string) {
 // judged.
 func (h aclHost) controlled(patterns ...string) (access map[string]string, unread string) {
 	h.t.Helper()
-	held := newControlledPaths(hostPathControl(h.t.Context()), hostMounts(h.t.Context()))
+	held := newControlledPaths(hostPathControl(h.t.Context()), hostNetwork(h.t.Context()))
 	for _, pattern := range patterns {
 		root, within, err := fspath.Rooted(h.at(pattern))
 		if err != nil {
@@ -409,7 +409,7 @@ func TestWindowsComponentNotRead(t *testing.T) {
 	if err := os.Remove(h.at("gone")); err != nil {
 		t.Fatal(err)
 	}
-	held := newControlledPaths(hostPathControl(t.Context()), hostMounts(t.Context()))
+	held := newControlledPaths(hostPathControl(t.Context()), hostNetwork(t.Context()))
 	held.addWalked(files, root)
 	if unread := held.judge().unread; !strings.Contains(unread, h.at("gone")+" (") {
 		t.Errorf("unread %q, want the file that was removed after the walk", unread)

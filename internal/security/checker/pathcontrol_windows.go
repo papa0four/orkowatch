@@ -81,14 +81,11 @@ var (
 // make links, which a policy can give it.
 const fileCanLeadOn = true
 
+// servedMount is what a mount another machine serves is called in evidence.
+const servedMount = "network share"
+
 // hostPathControl judges by the host's own access control lists.
 func hostPathControl(ctx context.Context) aclControl { return aclControl{ctx: ctx} }
-
-// hostMounts reads no mount table: Windows defines no rule on the mounts of
-// a path.
-func hostMounts(context.Context) mountTable {
-	return func() ([]mount, bool, error) { return nil, false, nil }
-}
 
 // of implements componentControl. The reads are held to the bound of the walk
 // that met the component, a lookup of an account's name among them.

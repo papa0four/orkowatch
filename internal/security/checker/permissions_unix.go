@@ -667,6 +667,9 @@ func hostMounts(ctx context.Context) mountTable {
 	}
 }
 
+// hostNetwork judges by the host's mount table.
+func hostNetwork(ctx context.Context) networkJudge { return hostMounts(ctx) }
+
 // walk enters each point and reads the trees beneath them, handing collect
 // what each entry and each directory gave. collect is called by one goroutine
 // at a time. The scan root is the one point that must be read: a walk that

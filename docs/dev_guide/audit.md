@@ -432,8 +432,9 @@ is listed as the word.
 |---|---|---|
 | `permissions.go` | every | `PermissionChecker`, `scanWorkers`, `progressStep`, `ScanProgress`, `scanCounter` |
 | `permissions_unix.go` | Unix | `UnixPermissionChecker`, the six rule keys, `checkCriticalPaths`, `ScanRootAccessible`, `scanFilesystem`, the walk (`fsWalk`), `classify`, `reportScan` |
-| `pathcontrol.go` | every | `controlledPaths`, which gathers each component of the paths a check reads once with what is looked for in it (`fspath.Sought`), `componentControl`, a platform's judgment of one, `controlJudgment`, what they came to, and `pathRules`, the rules on them |
-| `mounts_network.go` | every | `controlledPaths.judgeMounts`, which of the components lie on a filesystem another machine serves, and `mountReach`, which follows an overlay or an alias to what is beneath it |
+| `pathcontrol.go` | every | `controlledPaths`, which gathers each component of the paths a check reads once with what is looked for in it (`fspath.Sought`), `componentControl`, a platform's judgment of one, `networkJudge`, a platform's judgment of which of them another machine serves, `controlJudgment`, what they came to, and `pathRules`, the rules on them |
+| `mounts_network.go` | every | `mountTable`, whose `judge` says which of the components lie on a filesystem another machine serves, and `mountReach`, which follows an overlay or an alias to what is beneath it |
+| `shares_network_windows.go` | windows | `shareJudge`, which makes the mounts of that judgment from the volume each path names, `smbClient`, the SMB client's settings in effect, and `hardenedPaths` with `hardenedFor`, the Hardened UNC Paths policy and the entries of it that name a share, `ownShares` with `hostNames`, which read a share of this host as the directory it exports, and `sessionLetters` with `globalDevice`, which read a drive letter of the sshd service as the share it is mapped to |
 | `pathcontrol_unix.go`, `pathcontrol_windows.go` | Unix; windows | `pathControl`, which judges a component by its owner and mode, with `hostOwner`; `aclControl`, which judges it by its access control list |
 | `permissions_common.go` | darwin, openbsd, netbsd | `commonCriticalPaths` |
 | `hostgroups.go` | Unix | `hostGroups`, the host's groups and who is in each, and `heldGroup` |
@@ -451,7 +452,7 @@ is listed as the word.
 | `permissions_windows.go` | windows | `WindowsPermissionChecker`, its five rule keys, `plan`, `scanACLs`, `judgeGrants`, `checkNetworkShares` |
 | `volumes_windows.go` | windows | `readVolumes`, the kind of each volume, and `planVolumes`, which makes a `volumeScan` of them |
 | `acl_windows.go` | windows | `aclReader` and the broad principals a grant is judged by, and `aclRightsOf`, what a descriptor lets each account do |
-| `netapi_windows.go` | windows | The Network Management API calls, shared with the users check: `localShares` here |
+| `netapi_windows.go` | windows | The Network Management API calls, shared with the users check: `localShares`, `sharesWithPaths`, and `shareFlags` here |
 
 The path the check scans is `Options.FilePermsPath`, empty for the whole system.
 `effectiveRoot` resolves it. A root that cannot be resolved is `error` on every rule
@@ -481,8 +482,10 @@ the same way (`controlJudgment.conclude`).
 
 Who controls a file says nothing of one another machine serves, since its owner and mode
 are what that machine says they are. So each of those rules has a second beside it
-(`pathRules`, on Linux and FreeBSD): `controlledPaths.judgments` concludes both, and
-`judgeMounts` finds the mount each component lies on. The mount table is all it reads, and
+(`pathRules`, on Linux and FreeBSD, and for the SSH paths on Windows):
+`controlledPaths.judgments` concludes both, the second by the platform's `networkJudge`
+(`hostNetwork`). On Unix that is the mount table, whose
+`judge` finds the mount each component lies on. The mount table is all it reads, and
 it reads it after the walks, since a walk is what has an automounter make a mount. Three
 things are judged by their mount and not for who controls them (`controlledPaths.place`):
 the element a walk was stopped at (`Trail.Stopped`), so a mount whose server does not
@@ -497,6 +500,57 @@ disk image kept on a network mount is a local filesystem to the host, the layers
 container's root are mounts of its host, and a FUSE filesystem over other directories
 does not say which. Linux answers "no such file" where an automount fails, and lists no
 mount, so neither is that reported.
+
+Windows has no mount table to go by, and a path says where it is. `shareJudge.mounts`
+makes the table from the paths themselves, and the same `judge` goes by it. A path that
+`fspath.Share` reads a server and a share from is on a mount another machine serves, at
+the share, told by its text alone: nothing is resolved or opened. The volume of a
+component that was walked is this host's. Any other, as a drive letter a check did not
+walk, is one that is not known (`volumeUnknown`) and leaves the rule `error`, since a
+letter can be mapped to a share. The paths
+off the walked volume come from `sshdParser.leaves` by `controlledPaths.place`. The
+`protection` of a share is what `smbClient` states of the host's SMB client and each
+entry of the Hardened UNC Paths policy that names the share (`hardenedFor`), as stored,
+since Windows takes each property from the most specific of them. The settings are asked
+of `MSFT_SmbClientConfiguration.GetConfiguration` through COM (`withWMI`), which gives
+them as they are in effect, a policy or the default of the edition among them, and a
+release of Windows without a setting has no such property (`stateSMBClient`). Settings
+or a policy that cannot be read are said not to have been, and the share is still a
+finding. Evidence calls the mount a network share there (`servedMount`).
+
+A share of this host is no other machine's. `hostLeads` gives the parser `ownShares.local`,
+which reads a path that names one as the path under the directory the share exports, and
+the parser takes every `Include` through it (`sshdParser.within`) and every link through
+`fspath.HostLeading`, so the file is walked, read, and judged where it lies, and sshd is
+asked as for any local file. A server is this host by `hostNames`: `localhost`,
+`127.0.0.1`, `--1.ipv6-literal.net`, the computer's NetBIOS and DNS host names, and its
+IPv4 addresses, each of which was seen to reach the host's own SMB server on Windows 10.
+Any other name is another machine's, which is the side that reports. A path stays as it
+is, and its share is a mount that is not known (`shareUnresolved`), where the listing
+that carries the directories is refused, which it is to a run that is neither an
+administrator's nor of an account logged on at the host (`shareDirs`, which reads
+`sharesWithPaths` once for a check and within `treewalk.ReadBound`), where the share
+exports no directory, where its
+flags say it is in a DFS tree (`shareFlags`, `shareInDFS`), which can lead to another
+server, and where the path holds two periods, which Windows takes before the share sees
+them. Nothing of a path is reduced.
+
+A drive letter belongs to a logon session, so the audit's own letters are not those of
+sshd. `hostSession` gives the parser `sessionLetters.share`, which the parser applies
+before `hostLeads` (`sshdParser.sessionLeads`). Where the sshd service runs as
+`LocalSystem` (`serviceAccount`), whose letters are those of the global namespace alone,
+and the device the letter names there (`globalDevice`, by `QueryDosDevice` of
+`Global\X:`) is an SMB share's, `\Device\LanmanRedirector\;X:<logon session>\server\share`,
+the path is read as the path on that share, and is then another machine's share or this
+host's own as any other. The form of the device is not documented: it was seen on
+Windows 10 and Windows 11, and any other leaves the path as written. So does a service
+under another account, an account that cannot be read, which it is to an administrator
+and to an account logged on at the host, and a letter the service does not have, since
+the service can have had it when it read its configuration. A path left as written is
+off the configuration's volume and leaves the rules `error`. sshd is not asked of a
+configuration that holds a path read this way (`sshdParser.sessioned`), since the audit
+would run it in a logon session that has another letter there or none. Evidence names
+the path as the configuration wrote it.
 
 A critical path that is a link to nothing, or to itself, is
 not an absent path: the mode and owner rules are `error` and name the link
@@ -642,7 +696,7 @@ an administrative share is `ruleAdminShare`, which rests on the component
 |---|---|---|
 | `ssh.go` | every | `SSHChecker`, the parser (`openSSHDConfig`, `sshdParser` and its `parse`, `splitSSHDLine`), `sshdHost`, `sshdAt`, `sshdVerdictOf`, `sshdRelease`, `sshdPlatform` and `sshdPlatformFor`, `checkSSHDConfig`, `sshJudge`, `sshdListening`, and the seven rule keys the configuration decides, three on every platform and four a platform names in its `sshdPlatform` |
 | `ssh_unix.go` | Unix | `UnixSSHChecker`, `sshdConfigPath`, `hostSSHD` |
-| `ssh_windows.go` | windows | `WindowsSSHChecker`, `ruleSSHDNotRunning`, `reportSSHDPresence`, `serviceState`, `sshdBinary`, `hostSSHD`, `checkPuTTY` |
+| `ssh_windows.go` | windows | `WindowsSSHChecker`, `ruleSSHDNotRunning`, `reportSSHDPresence`, `serviceState`, `serviceAccount`, `withService`, `sshdBinary`, `hostSSHD`, `checkPuTTY` |
 
 The configuration is read and judged by the same code on every platform.
 `openSSHDConfig` walks the path once through `fspath.Files` and reads the file the walk
@@ -668,7 +722,7 @@ the system crosses, is nothing where a name is looked for past it, and leaves th
 unfinished where it is the file. Where a wildcard has to list it, the release decides
 (`sshdLoops`): up to 10.6 sshd passes over it, and OpenSSH 10.7, which gives glob(3) an
 error function, refuses the configuration. From 10.7, and where the release is not known,
-such an `Include` ends the read and says which. `sshd -t` is asked before any line is
+such an `Include` ends the read and says which. `sshd -t` is asked before any setting is
 read, so a refusal it gives is stated in its own words and the release decides only where
 it gave none.
 `includePath` resolves a pattern as sshd does and reduces nothing of it. On Windows a
@@ -719,12 +773,21 @@ directory a wildcard is matched in, and every path the rest of the name is asked
 What is looked for in a directory, files or directories, is recorded with it, since
 Windows gives the right to add each apart. A component another account controls is
 `ruleSSHPathControlled`, the file itself included. A reader never hands a path to the
-judgment itself, so no file it found is left out. Where the configuration was not read to
-the end, or sshd refuses it, `sshdParser.walkIncludes` follows its `Include` lines for
-this rule alone, past the line that is refused: who controls a file does not turn on
-what is in it now, and sshd takes the configuration again once the line is gone. Such a
-configuration may still include files that were not seen, so the rule is not passed on
-it. Otherwise `checkSSHDConfig` judges `PermitRootLogin` and
+judgment itself, so no file it found is left out. `sshdParser.walkIncludes` follows the
+`Include` lines of the configuration before sshd is asked anything, past a line that is
+refused: who controls a file does not turn on what is in it now, and sshd takes the
+configuration again once the line is gone. A configuration that was not read to the end,
+or that sshd refuses, may still include files that were not seen, so the rule is not
+passed on it.
+
+sshd opens every file a configuration includes to say whether it accepts it, as the account
+the audit runs as. On Windows an `Include` can name a share on another machine, a drive
+letter, or a link to either, and opening a share sends that account's credentials to the
+server named. So `sshdParser.accepted` does not ask sshd where `sshdParser.leaves` holds a
+path off the configuration's volume: each one `within` refused, and each an `fspath.Outside`
+among the walks says a link leads to. The report says sshd was not asked and names the
+paths. None of them is opened, and `judgePaths` places them for the rule on the network,
+each with the path that leads to it. Otherwise `checkSSHDConfig` judges `PermitRootLogin` and
 `PasswordAuthentication` (`sshJudge.directive`), and what `sshdPlatformFor` says the
 platform judges beyond them. Linux has rules for the two directives being unset
 (`rootLoginUnset`, `passwordAuthUnset`). FreeBSD states sshd's defaults there, judges
