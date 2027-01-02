@@ -50,7 +50,8 @@ func TestPasswordsInPasswd(t *testing.T) {
 	hashed.takePasswdField("$6$salt$hash")
 	blank.takePasswdField("")
 	r := newReport(checkIdentity{osCtx: hostContext})
-	analyzeUsers(hostAccounts{accounts: []userAccount{hashed, blank}, credentialsUnread: "not read"}, r)
+	accounts := []userAccount{hashed, blank}
+	analyzeUsers(hostAccounts{accounts: accounts, credentialsUnread: "not read"}, shippedShells(accounts), r)
 	result := r.finish(context.Background())
 
 	want := map[registry.FindingKey]string{

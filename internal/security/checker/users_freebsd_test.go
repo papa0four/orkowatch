@@ -57,7 +57,7 @@ func judgeFreeBSD(gate suGate, credentialsRead bool) map[registry.FindingKey]fin
 	host.applySUGate(context.Background(), gate, lookup)
 
 	r := newReport(u.checkIdentity)
-	analyzeUsers(host, r)
+	analyzeUsers(host, shippedShells(host.accounts), r)
 	return conditions(r)
 }
 

@@ -296,7 +296,7 @@ to have it added, and take out any address in it first.
 | `users.uid_zero_non_root`: an account other than root has UID 0 | Linux, FreeBSD, macOS | HIGH |
 | `users.regular_user_admin_privileges`: a regular account may run a shell as root through sudo, or on macOS is in the admin group | Linux, FreeBSD, macOS | HIGH |
 | `users.sudo_nopasswd`: a sudoers entry permits escalation without a password | Linux, FreeBSD | HIGH |
-| `users.login_shell_present`: an account has an interactive login shell | Linux, FreeBSD, macOS | MEDIUM |
+| `users.login_shell_present`: an account has an interactive login shell, judged by the file its path leads to and the name it is run under | Linux, FreeBSD, macOS | MEDIUM |
 | `users.root_account_unlocked`: the root account is not locked | Linux | HIGH |
 | `users.ldap_configured`: an OpenLDAP client configuration is present | Linux | informational |
 | `users.ldap_cert_unchecked`: the OpenLDAP client does not check its server's certificate | Linux | CRITICAL |
