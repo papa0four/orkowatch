@@ -668,7 +668,7 @@ the system crosses, is nothing where a name is looked for past it, and leaves th
 unfinished where it is the file. Where a wildcard has to list it, the release decides
 (`sshdLoops`): up to 10.6 sshd passes over it, and OpenSSH 10.7, which gives glob(3) an
 error function, refuses the configuration. From 10.7, and where the release is not known,
-such an `Include` ends the read and says which. `sshd -t` is asked before any line is
+such an `Include` ends the read and says which. `sshd -t` is asked before any setting is
 read, so a refusal it gives is stated in its own words and the release decides only where
 it gave none.
 `includePath` resolves a pattern as sshd does and reduces nothing of it. On Windows a
@@ -719,12 +719,20 @@ directory a wildcard is matched in, and every path the rest of the name is asked
 What is looked for in a directory, files or directories, is recorded with it, since
 Windows gives the right to add each apart. A component another account controls is
 `ruleSSHPathControlled`, the file itself included. A reader never hands a path to the
-judgment itself, so no file it found is left out. Where the configuration was not read to
-the end, or sshd refuses it, `sshdParser.walkIncludes` follows its `Include` lines for
-this rule alone, past the line that is refused: who controls a file does not turn on
-what is in it now, and sshd takes the configuration again once the line is gone. Such a
-configuration may still include files that were not seen, so the rule is not passed on
-it. Otherwise `checkSSHDConfig` judges `PermitRootLogin` and
+judgment itself, so no file it found is left out. `sshdParser.walkIncludes` follows the
+`Include` lines of the configuration before sshd is asked anything, past a line that is
+refused: who controls a file does not turn on what is in it now, and sshd takes the
+configuration again once the line is gone. A configuration that was not read to the end,
+or that sshd refuses, may still include files that were not seen, so the rule is not
+passed on it.
+
+sshd opens every file a configuration includes to say whether it accepts it, as the account
+the audit runs as. On Windows an `Include` can name a share on another machine, a drive
+letter, or a link to either, and opening a share sends that account's credentials to the
+server named. So `sshdParser.accepted` does not ask sshd where `sshdParser.leaves` holds a
+path off the configuration's volume: each one `within` refused, and each an `fspath.Outside`
+among the walks says a link leads to. The report says sshd was not asked and names the
+paths. None of them is opened. Otherwise `checkSSHDConfig` judges `PermitRootLogin` and
 `PasswordAuthentication` (`sshJudge.directive`), and what `sshdPlatformFor` says the
 platform judges beyond them. Linux has rules for the two directives being unset
 (`rootLoginUnset`, `passwordAuthUnset`). FreeBSD states sshd's defaults there, judges

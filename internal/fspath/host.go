@@ -28,6 +28,15 @@ var (
 	ErrOutside = errors.New("a link that leads outside the file system read")
 )
 
+// Outside is ErrOutside with what the link holds, as the system reads it, for
+// a reader that has to say where the link leads without opening it.
+type Outside struct{ Text string }
+
+func (Outside) Error() string { return ErrOutside.Error() }
+
+// Is reports an Outside to be ErrOutside, for errors.Is.
+func (Outside) Is(target error) bool { return target == ErrOutside }
+
 // host is the file system under root, with limit the most of a file read
 // whole.
 type host struct {
@@ -103,7 +112,7 @@ func (h host) Lstat(name string) (fs.FileInfo, error) {
 
 // ReadLink returns what the link name holds, in the slashes of fs.FS. A link
 // that holds an absolute path of the host is given from the root, with a
-// slash before it, and one that leads out from under the root is ErrOutside.
+// slash before it, and one that leads out from under the root is an Outside.
 func (h host) ReadLink(name string) (string, error) {
 	path, err := h.path("readlink", name)
 	if err != nil {
@@ -113,9 +122,10 @@ func (h host) ReadLink(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text, ok := linkUnder(h.root, linkText(target))
+	held := linkText(target)
+	text, ok := linkUnder(h.root, held)
 	if !ok {
-		return "", &fs.PathError{Op: "readlink", Path: path, Err: ErrOutside}
+		return "", &fs.PathError{Op: "readlink", Path: path, Err: Outside{Text: held}}
 	}
 	return text, nil
 }

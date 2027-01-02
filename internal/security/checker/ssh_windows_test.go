@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/windows"
 	winreg "golang.org/x/sys/windows/registry"
 
 	"github.com/papa0four/orkowatch/internal/security/finding"
@@ -125,5 +126,60 @@ func TestIncludeFormsOfWindows(t *testing.T) {
 	const share = "//server.example/share/x.conf"
 	if _, err := read(share); err == nil || !strings.Contains(err.Error(), share) || !strings.Contains(err.Error(), "it is not on ") {
 		t.Errorf("Include %s: %v, want it stated as not read", share, err)
+	}
+}
+
+// unusedDrive is a drive letter nothing is at, with its colon.
+func unusedDrive(t *testing.T) string {
+	t.Helper()
+	used, err := windows.GetLogicalDrives()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for letter := 'Z'; letter >= 'D'; letter-- {
+		if used&(1<<(letter-'A')) == 0 {
+			return string(letter) + ":"
+		}
+	}
+	t.Skip("every drive letter is in use")
+	return ""
+}
+
+// sshd opens what a configuration includes, as the account the audit runs as,
+// so it is not asked of one that includes a path off its volume, by a share,
+// by a drive, or through a link, and the report names the path. It is asked
+// of any other.
+func TestSSHDIsNotAskedOfAConfigurationThatLeavesItsVolume(t *testing.T) {
+	const share = "//192.0.2.1/share/x.conf"
+	drive := unusedDrive(t)
+	platform := sshdPlatformFor(registry.OSContext{Platform: registry.PlatformWindows})
+	for name, tc := range map[string]struct {
+		include, link, names string
+	}{
+		"a share":                 {include: share, names: filepath.FromSlash(share)},
+		"a drive":                 {include: "/" + drive + "/x.conf", names: drive + `\x.conf`},
+		"a link to a drive":       {include: "link.conf", link: drive + `\x.conf`, names: drive + `\x.conf`},
+		"a file on its volume":    {include: "here.conf"},
+		"nothing of that name":    {include: "absent.conf"},
+		"a pattern on its volume": {include: "*.conf"},
+	} {
+		dir := writeConfig(t, map[string]string{"sshd_config": "Include " + tc.include + "\n", "here.conf": "PermitRootLogin no\n"})
+		if tc.link != "" {
+			if err := os.Symlink(tc.link, filepath.Join(dir, "link.conf")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var asked int
+		host := sshdHost{
+			release: func(context.Context) (programRelease, error) { return programRelease{major: 9, minor: 5}, nil },
+			accepts: func(context.Context, string) sshdVerdict { asked++; return sshdVerdict{} },
+		}
+		r := newReport(checkIdentity{osCtx: registry.OSContext{Platform: registry.PlatformWindows}})
+		checkSSHDConfig(t.Context(), r, filepath.Join(dir, "sshd_config"), platform, host, Listeners{})
+		details := strings.Join(r.finish(t.Context()).Details, "\n")
+		said := strings.Contains(details, "sshd was not asked, since it would open "+tc.names)
+		if leaves := tc.names != ""; asked != 0 == leaves || said != leaves {
+			t.Errorf("%s: sshd asked %d times, not asked said %t, want asked %t:\n%s", name, asked, said, !leaves, details)
+		}
 	}
 }

@@ -98,11 +98,13 @@ type (
 	// from: the first value in a block is the one used, so a second reading
 	// sets nothing. matched is the block of each Match line read. root is the
 	// volume the configuration is on, and files its files, each known by the
-	// file itself. emptyDirectory is the platform's.
+	// file itself. away is each path off that volume an Include names.
+	// emptyDirectory is the platform's.
 	sshdParser struct {
 		dir     string
 		root    string
 		files   *fspath.Files
+		away    []string
 		release sshdReading
 		config  sshConfig
 		reading includeChain[int]
@@ -628,24 +630,54 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 }
 
 // within is the pattern of an Include on the parser's volume. One on another
-// volume is an error, and so is one that begins with a tilde, which sshd was
-// seen to take from its working directory and not from a home directory.
+// volume is an error, kept for leaves, and so is one that begins with a
+// tilde, which sshd was seen to take from its working directory and not from
+// a home directory.
 func (p *sshdParser) within(pattern string) (string, error) {
 	if strings.HasPrefix(pattern, "~") {
 		return "", errors.New("sshd looks for it under the directory it was started in, which is not known")
 	}
-	root, within, err := fspath.Rooted(includePath(p.dir, pattern))
+	whole := includePath(p.dir, pattern)
+	root, within, err := fspath.Rooted(whole)
 	if err == nil && !strings.EqualFold(root, p.root) {
+		p.away = append(p.away, whole)
 		err = fmt.Errorf("it is not on %s, where the configuration is", p.root)
 	}
 	return within, err
 }
 
+// leaves are the paths off the parser's volume that sshd would open for the
+// configuration, each once: those an Include names, and those a link on the
+// way to an included file leads to. None of them is opened here.
+func (p *sshdParser) leaves() []string {
+	away := slices.Clone(p.away)
+	for walked := range p.files.Walks() {
+		var link fspath.Outside
+		if errors.As(walked.Err, &link) {
+			away = append(away, link.Text)
+		}
+	}
+	return distinct(away)
+}
+
+// accepted asks sshd whether it accepts the configuration at path. sshd opens
+// every file the configuration includes to answer, as the account the audit
+// runs as. So it is not asked where walkIncludes met one off the
+// configuration's volume, which a share on another machine is.
+func (p *sshdParser) accepted(ctx context.Context, host sshdHost, path string) sshdVerdict {
+	if away := p.leaves(); len(away) > 0 {
+		return sshdVerdict{undetermined: fmt.Sprintf("sshd was not asked, since it would open %s, which is not on %s",
+			strings.Join(away, ", "), p.root)}
+	}
+	return host.accepts(ctx, path)
+}
+
 // walkIncludes walks what the Include lines of main name, and those of each
-// file they lead to, for judgePaths, where parse did not read to the end: who
-// controls a file does not turn on whether sshd accepts what is in it now,
-// and an account that writes one could otherwise keep itself from being
-// named with a line sshd refuses. It takes no setting, goes on past what it
+// file they lead to, before sshd is asked anything and whether or not parse
+// reads to the end. It is what accepted and judgePaths go by: who controls a
+// file does not turn on whether sshd accepts what is in it now, and an
+// account that writes one could otherwise keep itself from being named with
+// a line sshd refuses. It takes no setting, goes on past what it
 // cannot read, which the rule on the paths does not pass on, and asks for each
 // pattern and reads each file once.
 func (p *sshdParser) walkIncludes(main []byte, release sshdReading) {
@@ -918,10 +950,11 @@ func shellWord(s string) (word, rest string, closed bool) {
 // from unreadable. An absent file fails its own rule and leaves the directive
 // rules unchecked; an unreadable one is an error on all of them. Where the
 // platform defines the rule, each path component of the configuration and of
-// every file it includes is judged for who controls it; a
-// configuration not read to the end, or one sshd refuses, has its Include
-// lines followed for that alone, and may include files that were not seen, so
-// the rule does not pass on it. A configuration not read to the end is an
+// every file it includes is judged for who controls it; the Include lines
+// are followed for that before anything else, and a configuration not read
+// to the end, or one sshd refuses, may include files that were not seen, so
+// the rule does not pass on it. sshd is not asked whether it accepts a
+// configuration that includes a path off its own volume. A configuration not read to the end is an
 // error on every directive rule that did not fail: what was not read may set
 // a directive, in a Match block as well as outside one, so no rule holds on
 // the part that was read. Each directive finding carries where sshd listens,
@@ -953,9 +986,9 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 
 	release, releaseErr := host.release(ctx)
 	reading := readingOf(release, releaseErr)
-	verdict := host.accepts(ctx, path)
+	p.walkIncludes(main, reading)
+	verdict := p.accepted(ctx, host, path)
 	if verdict.refused != "" {
-		p.walkIncludes(main, reading)
 		r.inconclusive(finding.ResultUnknown,
 			"sshd refuses this configuration, so the server does not start with it: "+verdict.refused, all...)
 		return
@@ -968,9 +1001,6 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	}
 	p.emptyDirectory = platform.emptyDirectory
 	config, readErr := p.parse(ctx, main, path, reading)
-	if readErr != nil {
-		p.walkIncludes(main, reading)
-	}
 	j := &sshJudge{
 		r:        r,
 		config:   config,

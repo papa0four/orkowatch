@@ -349,8 +349,10 @@ func TestHostRefusesALinkThatLeadsOutFromUnderItsRoot(t *testing.T) {
 	_, file := planted(t)
 	inside, _ := planted(t)
 	symlink(t, file, filepath.Join(inside, "out"))
-	if _, err := Follow(Host(t.Context(), inside), "out"); !errors.Is(err, ErrOutside) {
-		t.Errorf("a link out of the root = %v, want ErrOutside", err)
+	_, err := Follow(Host(t.Context(), inside), "out")
+	var link Outside
+	if !errors.Is(err, ErrOutside) || !errors.As(err, &link) || link.Text != file {
+		t.Errorf("a link out of the root = %v holding %q, want ErrOutside holding %q", err, link.Text, file)
 	}
 }
 
