@@ -2,11 +2,12 @@
 
 [README](../../README.md) · [Contributing](../CONTRIBUTING.md) · [All developer guides](../CONTRIBUTING.md#developer-guides)
 
-owatch reads a host it does not trust, often with root or an elevated token. Five
+owatch reads a host it does not trust, often with root or an elevated token. Seven
 packages hold the rules that keep that safe: how a program of the host is run, how
 the privilege of the run is judged, how a path that may have been tampered with is
-resolved, opened, and created, how a directory tree is walked, and which names a
-pattern in the host's configuration takes in. Each is the one
+resolved, opened, and created, how a directory tree is walked, which names a
+pattern in the host's configuration takes in, how the mounts of the host are listed, and
+how owatch ends when one of them does not answer. Each is the one
 place its rule lives, so no two parts of owatch can apply it differently.
 
 The subsystem decides how to run, open, create, and walk. It does not decide what
@@ -23,6 +24,8 @@ which call into it.
 | `internal/fspath` | The real path of a directory, whether one path lies within another, creating a file only where nothing is, opening a file only when it is a regular file, or a link leads to one, the file system a reader of the host's own files takes, the file a path leads to with every link met on the way, a reader's files each known by the file itself, expanding a pattern as glob(3) does, and why a file system call failed |
 | `internal/treewalk` | Walking directory trees with a bounded set of workers |
 | `internal/wildcard` | Matching a name with a pattern as the program that reads the pattern does |
+| `internal/mounttable` | The mounts of the host as its kernel lists them, on Linux, FreeBSD, OpenBSD, and NetBSD, without asking any of them |
+| `internal/worker` | Doing the work of owatch in a second process where a mounted filesystem could keep the first from exiting |
 
 ### `internal/hostcmd`
 
@@ -41,12 +44,6 @@ when the run it is for ends, and the error says which. What a program it started
 holds open is let go of 2 seconds after it ended, and one the system cannot end, as one
 waiting on a disk that does not answer, is left after twice that. The programs are kept
 in owatch's own process group, so ctrl+c at a terminal reaches them too.
-
-`Start` (`running.go`) starts a program with an empty environment and returns it as a
-`Running`, for a caller that reads what it prints as it prints it and cannot wait for it
-to end. `Leave` ends it and reports whether it ended, `PID` names one that did not, and
-`Complaint` is what one that ended printed to standard error, which is held to the same
-limit. How long it may go quiet is its caller's to say.
 
 `RunProgram` runs a program by name, at the path `Find` gives. `ExitCode` reads the
 status of a program that exited, for programs that answer by their status; a
@@ -167,9 +164,13 @@ Two rules judge a directory, and they differ on purpose:
   on one path (`maxLinks`, each platform's own). A link that points to a name that is
   not there is `ErrNowhere`, which is also `fs.ErrNotExist` to `errors.Is`; links that
   lead back to one another are `ErrLoop`; and one that leads out from under the root
-  read is `ErrOutside`. `Trail.Dead` is the link a walk ended at with `ErrNowhere` or
+  read is `ErrOutside`, as an `Outside` that holds the text of the link for a reader that
+  has to say where it leads. `HostLeading` is `Host` with a function that says where the
+  text of a link leads on a host that has another name for a path, which the SSH check
+  gives on Windows for a share of the host itself. `Trail.Dead` is the link a walk ended at with `ErrNowhere` or
   `ErrLoop`, which is the one whose text names what is not there and not always the
-  last link met, `Trail.Absent` is the directory a name was not found in and what would be
+  last link met, `Trail.Stopped` is the element the walk could not go on from, for a
+  refusal or for no answer, `Trail.Absent` is the directory a name was not found in and what would be
   found there (`Sought`), a directory where the path goes on from it and a file where it
   ends, and `Trail.Reached` describes what the trail leads to. Two periods in
   a name or in what a link holds go up from where the walk has led, never above the
@@ -228,7 +229,9 @@ Two rules judge a directory, and they differ on purpose:
   the same for a caller that keeps no `Files`. `Rooted` is the one place a path of the host
   is split into the root of its volume and the name under it: from the working
   directory where it is not absolute, as written on Unix, and as Windows resolves it
-  there (`filepath.Abs`). `HostPath` puts the two together again, as written.
+  there (`filepath.Abs`). `HostPath` puts the two together again, as written. On
+  Windows `Share` (`share_windows.go`) gives the server and the share a path names, from
+  its text alone, with either separator or through a device namespace.
   `FromRoot` and `Below` name what a configuration names, by a path from the root or by
   a name in a directory, with nothing reduced: a reader that used `path.Clean` or
   `path.Join` on such text would name another file where a link comes before two
@@ -279,6 +282,59 @@ same way, and `ReadBound`, 30 seconds, is the bound owatch gives a filesystem.
 `ErrNoAnswer` is the error of a read that went unanswered for it, which the scan and
 `fspath.Host` both return.
 
+### `internal/mounttable`
+
+`Read` gives the mounts of the host as the kernel lists them: `/proc/self/mountinfo` on
+Linux, `getfsstat` on FreeBSD and OpenBSD, and `getvfsstat` on NetBSD, each asked for what
+it already knows, so a server that does not answer holds no reader of the table. An `Entry`
+holds what each system states of a mount, and what the mount is judged to be is the
+caller's to say. A line of `mountinfo` that cannot be read fails the whole table, since a
+mount left out is one its reader would take not to be there.
+
+### `internal/worker`
+
+owatch gives up on a read that does not answer and completes its report, but the read is
+still in the kernel. On some filesystems no signal ends it, and a process does not exit
+while one of its threads is in it, so owatch would stay after its report. `worker.Run` is
+what `Execute` runs everything through. Where the mount table names a filesystem of that
+kind, the first process reads nothing of the host: it starts owatch again, as the worker, on
+the same input and output, and exits with the status the worker hands it.
+
+| Platform | What starts a worker (`host_*.go`) | Why |
+|---|---|---|
+| Linux | `fuse`, `fuseblk`, `virtiofs` | A request the server has taken is waited for to its end, past `SIGKILL` |
+| FreeBSD | `nfs` | A read takes no signal, unless the mount was made with `intr` or `soft` |
+| | `fusefs` | Closing a directory waits for the mount's timeout, a minute unless it was given another |
+| | `p9fs` | A request takes no signal for two minutes |
+| | `autofs` | It can make an NFS mount after the table was read |
+| | A jail shown no mount but its root | An NFS mount in it is not in the table |
+| OpenBSD | `nfs`, `fuse` | A read takes no signal |
+| NetBSD | `nfs`, `autofs` | As on FreeBSD |
+| macOS, Windows | Nothing | A process reading an NFS mount on macOS ends by itself |
+
+Each was seen on the system, but for `virtiofs` and `p9fs`, and `autofs` on NetBSD, which are
+read from the kernel's source. A filesystem mounted while owatch runs, other than by `autofs`, is not
+covered. Where the table cannot be read, or the worker does not start, the first process does
+the work itself, and says so in the second case.
+
+The worker is started with `run-apart` before the arguments, which means something only
+with the pipe it is handed as its fourth descriptor; typed at a shell it is an unknown
+command. When its work is done it closes its input and output, so that whoever reads them
+sees their end, and then writes its status to the pipe. The pipe is closed in every program
+the worker runs, so that one left running does not hold it open.
+
+`parent.wait` ends in one of these ways:
+
+| What happens | What the first process does |
+|---|---|
+| The worker gives its status | Exits with it, and after 2 seconds names on standard error a worker that is still there |
+| The worker ends without one | Exits with the worker's own status where that is not 0, ends by the same signal where one ended it, and otherwise exits 1 and says so: never a success |
+| `SIGHUP`, `SIGINT`, `SIGQUIT`, or `SIGTERM` arrives | Passes it on and waits up to `treewalk.ReadBound`, then ends by that signal |
+| Another arrives a second or more after the first | Passes it on and ends at once. One that comes sooner is the same request, which `timeout` and `sudo` can send to the process and to its group |
+
+A signal owatch was started to ignore stays ignored in both, so `nohup` works. A first
+process that is killed leaves a worker that completes its report and ends.
+
 ## Imports
 
 These packages sit beneath the rest of owatch. Each imports only the standard
@@ -291,19 +347,21 @@ library, `golang.org/x/sys/windows` where a Windows file needs it, and:
 | `internal/fspath` | `internal/treewalk`, `internal/wildcard` |
 | `internal/treewalk` | none |
 | `internal/wildcard` | none |
+| `internal/mounttable` | `internal/radix`, on Linux |
+| `internal/worker` | `internal/mounttable` and `internal/treewalk`, on Linux, FreeBSD, OpenBSD, and NetBSD |
 
 `internal/account` imports `internal/hostcmd`, so `internal/hostcmd` must never import
 `internal/account` or `internal/elevation`.
 
-The rest of owatch reaches the host through them. No package but `internal/hostcmd`
-imports `os/exec`. A directory that a privileged write lands in or a privileged read
+The rest of owatch reaches the host through them. Only `internal/hostcmd` and
+`internal/worker` import `os/exec`, and the second starts owatch itself and no program of
+the host. A directory that a privileged write lands in or a privileged read
 trusts is judged by `internal/elevation`, and a path owatch does not trust is
 resolved, compared, created, or opened through `internal/fspath`.
 
 | Symbol | Called from |
 |---|---|
 | `hostcmd.Run`, `RunProgram`, `Find`, `ExitCode` | `internal/security/checker`, `internal/softwarelist`, `internal/account`, `internal/osfingerprint` |
-| `hostcmd.Start` | `internal/security/checker/scan_apart_unix.go`, which runs owatch itself to walk the filesystems a program serves |
 | `hostcmd.RunWithPath` | `internal/security/checker/firewall_unix.go`, for `ufw`, whose status runs `sysctl` |
 | `hostcmd.RunWith` | `internal/security/checker/privilege.go`, which adds `LC_ALL=C` to the environment of `sudo`, which needs it to run and be read; `internal/security/checker/ssh.go`, which asks sshd for its release and whether it accepts a configuration; `internal/bsdfilter/host_bsd.go` |
 | `hostcmd.SystemPath` | `internal/security/checker/ssh_windows.go`, for the sshd of Windows, which needs `PATH` and `ProgramData` |
@@ -326,6 +384,7 @@ resolved, compared, created, or opened through `internal/fspath`.
 | `Trail.OnHost` | `internal/security/checker/pathcontrol.go` |
 | `fspath.FromRoot`, `Below` | `internal/security/checker` (`pamstack.go`, `openpam.go`, `krb5conf.go`) |
 | `fspath.HostPath` | `internal/security/checker` (`pathcontrol.go`, `ssh.go`) |
+| `fspath.Share` | `internal/security/checker/shares_network_windows.go` |
 | `fspath.Matching` | `internal/security/checker/openpam.go`, `pamunix_linux.go` |
 | `wildcard` | `internal/fspath/glob.go`, `internal/security/checker/sysctlconf.go`, `internal/bsdfilter/ipfw.go` |
 | `fspath.Cause` | `internal/security/checker`, `internal/osfingerprint/linuxrelease.go` |
@@ -395,9 +454,13 @@ its own number of workers (`scanWorkers`).
   `hostcmd_unix_test.go`, built on every platform but Windows, shows a program a
   signal killed gives no status and says it ran with no environment.
   They also show one that hangs, that waits for another that does, or that prints
-  without end held to its limits, and one left running not waited for, and that a
-  program started with `Start` is read as it prints, ended by `Leave`, and refused by a
-  relative path.
+  without end held to its limits, and one left running not waited for.
+- `internal/worker` runs its own test binary as the first process and as the worker
+  (`worker_unix_test.go`): the input, output, arguments, and status that pass between them, a
+  worker that stays after its status, one that gives none, and each signal. What a real
+  mount does cannot be tested there, and is run on a host of each system.
+- `internal/mounttable` tests reading a line of `mountinfo`, and reads the table of the
+  host the tests run on.
 - `internal/elevation` tests the Unix judgments as functions of owner, group, and
   mode (`TestExposed`, `TestBeyondAdmins`), and `Elevated`, `InvokingOperator`,
   `Operator.Owns`, `Exposure`, and `OpenBeyondAdmins` on the platform the tests run

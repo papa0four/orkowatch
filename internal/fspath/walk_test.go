@@ -349,8 +349,28 @@ func TestHostRefusesALinkThatLeadsOutFromUnderItsRoot(t *testing.T) {
 	_, file := planted(t)
 	inside, _ := planted(t)
 	symlink(t, file, filepath.Join(inside, "out"))
-	if _, err := Follow(Host(t.Context(), inside), "out"); !errors.Is(err, ErrOutside) {
-		t.Errorf("a link out of the root = %v, want ErrOutside", err)
+	_, err := Follow(Host(t.Context(), inside), "out")
+	var link Outside
+	if !errors.Is(err, ErrOutside) || !errors.As(err, &link) || link.Text != file {
+		t.Errorf("a link out of the root = %v holding %q, want ErrOutside holding %q", err, link.Text, file)
+	}
+}
+
+// A link that holds another name the host has for a path under the root is
+// followed to that path, and the trail names it.
+func TestHostLeadingFollowsALinkByWhereItLeads(t *testing.T) {
+	_, elsewhere := planted(t)
+	inside, file := planted(t)
+	symlink(t, elsewhere, filepath.Join(inside, "out"))
+	leads := func(held string) string {
+		if held == elsewhere {
+			return file
+		}
+		return held
+	}
+	trail, err := Follow(HostLeading(t.Context(), inside, leads), "out")
+	if want := filepath.ToSlash(file[len(inside)+1:]); err != nil || trail.File != want {
+		t.Errorf("the walk leads to %q (%v), want %q", trail.File, err, want)
 	}
 }
 
@@ -407,5 +427,56 @@ func TestUnfinished(t *testing.T) {
 	}
 	if refused := (&fs.PathError{Op: "lstat", Path: "etc", Err: fs.ErrPermission}); !Unfinished(refused) {
 		t.Errorf("%v is not unfinished", refused)
+	}
+}
+
+// shutOut is a file system that answers nothing of one name, when it is
+// examined or when its link is read.
+type shutOut struct {
+	fstest.MapFS
+	unseen, unread string
+}
+
+func (r shutOut) Lstat(name string) (fs.FileInfo, error) {
+	if name == r.unseen {
+		return nil, &fs.PathError{Op: "lstat", Path: name, Err: fs.ErrPermission}
+	}
+	return r.MapFS.Lstat(name)
+}
+
+func (r shutOut) ReadLink(name string) (string, error) {
+	if name == r.unread {
+		return "", &fs.PathError{Op: "readlink", Path: name, Err: fs.ErrPermission}
+	}
+	return r.MapFS.ReadLink(name)
+}
+
+// A walk that is refused says at which element, which is not among those it
+// met, and one that ends where nothing is or at a link to nothing says none.
+func TestFollowSaysWhereItWasStopped(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fsys fs.ReadLinkFS
+		want string
+	}{
+		"etc/alias/real":    {shutOut{MapFS: walked, unseen: "etc/pam.d"}, "etc/pam.d"},
+		"etc/pam.d/real":    {shutOut{MapFS: walked, unseen: "etc/pam.d/real"}, "etc/pam.d/real"},
+		"etc/pam.d/beside":  {shutOut{MapFS: walked, unread: "etc/pam.d/beside"}, "etc/pam.d/beside"},
+		"etc":               {shutOut{MapFS: walked, unseen: "."}, "."},
+		"etc/pam.d/absent":  {walked, ""},
+		"etc/pam.d/nowhere": {walked, ""},
+		"etc/pam.d/itself":  {walked, ""},
+	} {
+		trail, err := Follow(tc.fsys, name)
+		if err == nil || trail.Stopped != tc.want {
+			t.Errorf("Follow(%q) stopped at %q, %v; want %q", name, trail.Stopped, err, tc.want)
+		}
+		for _, step := range trail.Steps {
+			if step.Path == trail.Stopped {
+				t.Errorf("Follow(%q) met %s, where it stopped", name, step.Path)
+			}
+		}
+		if on := trail.OnHost("/").Stopped; tc.want != "" && on != HostPath("/", tc.want) {
+			t.Errorf("on the host it stopped at %q", on)
+		}
 	}
 }

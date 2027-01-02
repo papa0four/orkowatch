@@ -47,7 +47,7 @@ var platformRules = platformRuleSet{
 	hashExposed:        ruleHashExposed,
 	nullok:             "users.pam_unix_nullok",
 	weakHash:           "users.pam_unix_weak_hash",
-	pamPaths:           rulePAMPaths,
+	pamPaths:           pathRules{controlled: rulePAMPaths, network: rulePAMNetwork},
 }
 
 // hostPAM is the PAM configuration the users check reads, as Linux-PAM reads

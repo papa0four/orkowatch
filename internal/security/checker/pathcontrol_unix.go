@@ -27,6 +27,20 @@ const (
 // link or a directory in its place in a directory it cannot write.
 const fileCanLeadOn = false
 
+// hostLeads gives each path as it is: a Unix host has no other name for one.
+func hostLeads(context.Context) func(path string) string {
+	return func(path string) string { return path }
+}
+
+// hostSession gives each path as it is: a path names the same file to every
+// process of a Unix host the audit reads.
+func hostSession(context.Context) func(path string) string {
+	return func(path string) string { return path }
+}
+
+// servedMount is what a mount another machine serves is called in evidence.
+const servedMount = "network mount"
+
 // errOwnerUnknown is why a component whose owner cannot be read is not
 // judged.
 var errOwnerUnknown = errors.New("its owner could not be read")

@@ -12,6 +12,7 @@ import (
 	"github.com/papa0four/orkowatch/cmd/commands/cliargs"
 	"github.com/papa0four/orkowatch/cmd/commands/security"
 	"github.com/papa0four/orkowatch/internal/render"
+	"github.com/papa0four/orkowatch/internal/worker"
 )
 
 // helpLayout gives a command's usage, examples, and flags before its details,
@@ -48,25 +49,33 @@ func newRootCmd() *cobra.Command {
 		newVersionCmd(),
 		security.NewCmd(),
 	)
-	root.AddCommand(platformCommands()...)
 	root.Flags().BoolP("version", "V", false, "version for owatch")
 	cliargs.PointToHelp(root)
 
 	return root
 }
 
-// Execute runs the root command and exits with a non-zero status on error.
-// SilenceErrors is set on the root command, so this is the single error-reporting
-// point for the binary; errors go to stderr, never stdout, so they cannot
-// interleave with report output or escape 2> redirection. The command line is
-// read with each name a shell split off a list put back into it.
+// Execute runs owatch with the arguments it was given and exits with its
+// status. Where a mounted filesystem could keep this process from exiting,
+// another does the work.
 func Execute() {
+	os.Exit(worker.Run(os.Args[1:], runRoot))
+}
+
+// runRoot runs the root command and returns the status to exit with, which is not
+// zero on an error. SilenceErrors is set on the root command, so this is the
+// single error-reporting point for the binary; errors go to stderr, never
+// stdout, so they cannot interleave with report output or escape 2>
+// redirection. The command line is read with each name a shell split off a
+// list put back into it.
+func runRoot(args []string) int {
 	root := newRootCmd()
-	root.SetArgs(cliargs.Rejoin(root, os.Args[1:]))
+	root.SetArgs(cliargs.Rejoin(root, args))
 	if err := root.Execute(); err != nil {
 		reportError(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 // reportError writes a command's error to w. An error may hold what the

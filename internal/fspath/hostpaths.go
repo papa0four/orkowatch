@@ -55,7 +55,7 @@ func (t Trail) OnHost(root string) Trail {
 		return HostPath(root, name)
 	}
 	on := Trail{
-		File: onHost(t.File), Dead: onHost(t.Dead), Steps: make([]Step, len(t.Steps)),
+		File: onHost(t.File), Dead: onHost(t.Dead), Stopped: onHost(t.Stopped), Steps: make([]Step, len(t.Steps)),
 		Absent: Absent{In: onHost(t.Absent.In), Sought: t.Absent.Sought},
 	}
 	for i, step := range t.Steps {

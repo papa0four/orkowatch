@@ -28,11 +28,22 @@ var (
 	ErrOutside = errors.New("a link that leads outside the file system read")
 )
 
+// Outside is ErrOutside with what the link holds, as the system reads it, for
+// a reader that has to say where the link leads without opening it.
+type Outside struct{ Text string }
+
+func (Outside) Error() string { return ErrOutside.Error() }
+
+// Is reports an Outside to be ErrOutside, for errors.Is.
+func (Outside) Is(target error) bool { return target == ErrOutside }
+
 // host is the file system under root, with limit the most of a file read
-// whole.
+// whole. leads is where the text a link holds leads on this host, where that
+// is not the text itself.
 type host struct {
 	root  string
 	limit int64
+	leads func(held string) string
 }
 
 // Host is the file system under root as a reader of the host's own files
@@ -44,7 +55,16 @@ type host struct {
 // ends with ctx. A path that went unanswered fails from then on with
 // treewalk.ErrNoAnswer, as does every path under it, without being asked.
 func Host(ctx context.Context, root string) fs.ReadLinkFS {
-	return bounded{ctx: ctx, fsys: host{root: root, limit: maxHostFile}, bound: treewalk.ReadBound, quiet: new(quietNames)}
+	return HostLeading(ctx, root, nil)
+}
+
+// HostLeading is Host on a host where the text a link holds may name a path
+// by another name the host has for it, as a share of its own names a
+// directory. leads gives the path of the host such text leads to, and the
+// text itself for any other. It is called under the bound of a read, by more
+// than one goroutine.
+func HostLeading(ctx context.Context, root string, leads func(held string) string) fs.ReadLinkFS {
+	return bounded{ctx: ctx, fsys: host{root: root, limit: maxHostFile, leads: leads}, bound: treewalk.ReadBound, quiet: new(quietNames)}
 }
 
 // path is where name is on the host, or why name names nothing.
@@ -103,7 +123,7 @@ func (h host) Lstat(name string) (fs.FileInfo, error) {
 
 // ReadLink returns what the link name holds, in the slashes of fs.FS. A link
 // that holds an absolute path of the host is given from the root, with a
-// slash before it, and one that leads out from under the root is ErrOutside.
+// slash before it, and one that leads out from under the root is an Outside.
 func (h host) ReadLink(name string) (string, error) {
 	path, err := h.path("readlink", name)
 	if err != nil {
@@ -113,9 +133,13 @@ func (h host) ReadLink(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text, ok := linkUnder(h.root, linkText(target))
+	held := linkText(target)
+	if h.leads != nil {
+		held = h.leads(held)
+	}
+	text, ok := linkUnder(h.root, held)
 	if !ok {
-		return "", &fs.PathError{Op: "readlink", Path: path, Err: ErrOutside}
+		return "", &fs.PathError{Op: "readlink", Path: path, Err: Outside{Text: held}}
 	}
 	return text, nil
 }

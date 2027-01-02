@@ -98,15 +98,22 @@ type (
 	// from: the first value in a block is the one used, so a second reading
 	// sets nothing. matched is the block of each Match line read. root is the
 	// volume the configuration is on, and files its files, each known by the
-	// file itself. emptyDirectory is the platform's.
+	// file itself. leads is where a path leads on this host where it names
+	// one by another name the host has for it. away is each path off that
+	// volume an Include names, which leads to itself. sessioned is each path
+	// the server reads by its own logon session as another than the audit's
+	// does. emptyDirectory is the platform's.
 	sshdParser struct {
-		dir     string
-		root    string
-		files   *fspath.Files
-		release sshdReading
-		config  sshConfig
-		reading includeChain[int]
-		matched map[sshdMatch]int
+		dir       string
+		root      string
+		files     *fspath.Files
+		leads     func(path string) string
+		away      []placedPath
+		sessioned []string
+		release   sshdReading
+		config    sshConfig
+		reading   includeChain[int]
+		matched   map[sshdMatch]int
 
 		emptyDirectory bool
 	}
@@ -155,7 +162,7 @@ type (
 		rootLoginUnset    registry.FindingKey
 		passwordAuthUnset registry.FindingKey
 		emptyPasswords    registry.FindingKey
-		pathControlled    registry.FindingKey
+		paths             pathRules
 		defaults          map[string]string
 		keyboardPasswords bool
 		emptyDirectory    bool
@@ -344,11 +351,11 @@ func sshdPlatformFor(osCtx registry.OSContext) sshdPlatform {
 	switch {
 	case osCtx.Platform == registry.PlatformLinux:
 		return sshdPlatform{rootLoginUnset: ruleSSHRootLoginUnset, passwordAuthUnset: ruleSSHPasswordUnset,
-			pathControlled: ruleSSHPathControlled, emptyDirectory: true}
+			paths: sshPathRules, emptyDirectory: true}
 	case osCtx.Platform == registry.PlatformUnix && slices.Contains(osCtx.Families, registry.DistroFreeBSD):
 		return sshdPlatform{
 			emptyPasswords: ruleSSHEmptyPasswords,
-			pathControlled: ruleSSHPathControlled,
+			paths:          sshPathRules,
 			defaults: map[string]string{
 				keywordRootLogin:      "no",
 				keywordPasswordAuth:   "no",
@@ -360,11 +367,15 @@ func sshdPlatformFor(osCtx registry.OSContext) sshdPlatform {
 			emptyDirectory:    true,
 		}
 	case osCtx.Platform == registry.PlatformWindows:
-		return sshdPlatform{pathControlled: ruleSSHPathControlled}
+		return sshdPlatform{paths: sshPathRules}
 	default:
 		return sshdPlatform{}
 	}
 }
+
+// sshPathRules are the rules on the paths sshd reads its configuration
+// through.
+var sshPathRules = pathRules{controlled: ruleSSHPathControlled, network: "ssh.config_path_on_network"}
 
 // directives are the rules p's platform decides by a directive, the empty
 // key where it defines none.
@@ -386,11 +397,12 @@ func openSSHDConfig(ctx context.Context, path, dir string) (*sshdParser, []byte,
 		reading: includeChain[int]{limit: sshdIncludeLimit},
 		matched: map[sshdMatch]int{},
 	}
+	p.leads = p.sessionLeads(hostSession(ctx), hostLeads(ctx))
 	root, name, err := fspath.Rooted(path)
 	if err != nil {
 		return p, nil, err
 	}
-	p.root, p.files = root, fspath.In(fspath.Host(ctx, root))
+	p.root, p.files = root, fspath.In(fspath.HostLeading(ctx, root, p.leads))
 	found, err := p.files.Find(name)
 	if err != nil {
 		return p, nil, err
@@ -398,6 +410,18 @@ func openSSHDConfig(ctx context.Context, path, dir string) (*sshdParser, []byte,
 	p.reading.enter(found.File, outsideMatch)
 	main, err := p.files.Read(found)
 	return p, main, err
+}
+
+// sessionLeads is where a path leads: as session reads it, which is kept
+// where it is not as written, and then as local does.
+func (p *sshdParser) sessionLeads(session, local func(path string) string) func(path string) string {
+	return func(path string) string {
+		seen := session(path)
+		if seen != path {
+			p.sessioned = append(p.sessioned, path)
+		}
+		return local(seen)
+	}
 }
 
 // parse reads main, the configuration at path, and every file it includes,
@@ -624,24 +648,68 @@ func (p *sshdParser) include(ctx context.Context, patterns []string, block int) 
 }
 
 // within is the pattern of an Include on the parser's volume. One on another
-// volume is an error, and so is one that begins with a tilde, which sshd was
-// seen to take from its working directory and not from a home directory.
+// volume is an error, kept for leaves, and so is one that begins with a
+// tilde, which sshd was seen to take from its working directory and not from
+// a home directory.
 func (p *sshdParser) within(pattern string) (string, error) {
 	if strings.HasPrefix(pattern, "~") {
 		return "", errors.New("sshd looks for it under the directory it was started in, which is not known")
 	}
-	root, within, err := fspath.Rooted(includePath(p.dir, pattern))
+	written := includePath(p.dir, pattern)
+	whole := p.leads(written)
+	root, within, err := fspath.Rooted(whole)
 	if err == nil && !strings.EqualFold(root, p.root) {
+		p.away = append(p.away, placedPath{path: whole, reading: written})
 		err = fmt.Errorf("it is not on %s, where the configuration is", p.root)
 	}
 	return within, err
 }
 
+// leaves are the paths off the parser's volume that sshd would open for the
+// configuration, each with the path that leads to it: those an Include
+// names, and those a link in the path of a file it reads leads to. None of
+// them is opened here.
+func (p *sshdParser) leaves() []placedPath {
+	away := slices.Clone(p.away)
+	if p.files == nil {
+		return away
+	}
+	for walked := range p.files.Walks() {
+		var link fspath.Outside
+		if errors.As(walked.Err, &link) {
+			away = append(away, placedPath{path: link.Text, reading: fspath.HostPath(p.root, walked.Name)})
+		}
+	}
+	return away
+}
+
+// accepted asks sshd whether it accepts the configuration at path. sshd opens
+// every file the configuration includes to answer, as the account the audit
+// runs as. So it is not asked where walkIncludes met one off the
+// configuration's volume, which a share on another machine is, or read a
+// path as the server's logon session alone has it.
+func (p *sshdParser) accepted(ctx context.Context, host sshdHost, path string) sshdVerdict {
+	var away []string
+	for _, leaf := range p.leaves() {
+		away = append(away, leaf.path)
+	}
+	if len(away) > 0 {
+		return sshdVerdict{undetermined: fmt.Sprintf("sshd was not asked, since it would open %s, which is not on %s",
+			strings.Join(distinct(away), ", "), p.root)}
+	}
+	if len(p.sessioned) > 0 {
+		return sshdVerdict{undetermined: fmt.Sprintf("sshd was not asked, since the server reads %s by its own logon session, which is not the audit's",
+			strings.Join(distinct(p.sessioned), ", "))}
+	}
+	return host.accepts(ctx, path)
+}
+
 // walkIncludes walks what the Include lines of main name, and those of each
-// file they lead to, for judgePaths, where parse did not read to the end: who
-// controls a file does not turn on whether sshd accepts what is in it now,
-// and an account that writes one could otherwise keep itself from being
-// named with a line sshd refuses. It takes no setting, goes on past what it
+// file they lead to, before sshd is asked anything and whether or not parse
+// reads to the end. It is what accepted and judgePaths go by: who controls a
+// file does not turn on whether sshd accepts what is in it now, and an
+// account that writes one could otherwise keep itself from being named with
+// a line sshd refuses. It takes no setting, goes on past what it
 // cannot read, which the rule on the paths does not pass on, and asks for each
 // pattern and reads each file once.
 func (p *sshdParser) walkIncludes(main []byte, release sshdReading) {
@@ -705,18 +773,23 @@ func (p *sshdParser) included(pattern string) []fspath.Found {
 	return files
 }
 
-// judgePaths records rule, where the platform defines it, by who controls
-// each component of every path the parser walked. Nothing was walked where
-// the configuration was on no volume that could be read.
-func (p *sshdParser) judgePaths(ctx context.Context, r *report, rule registry.FindingKey) {
-	if rule == "" {
+// judgePaths records each of rules the platform defines by the components of
+// every path the parser walked. Nothing was walked where the configuration
+// was on no volume that could be read.
+func (p *sshdParser) judgePaths(ctx context.Context, r *report, rules pathRules) {
+	if len(rules.keys()) == 0 {
 		return
 	}
-	controlled := newControlledPaths(hostPathControl(ctx))
+	controlled := newControlledPaths(hostPathControl(ctx), hostNetwork(ctx))
 	if p.files != nil {
 		controlled.addWalked(p.files, p.root)
 	}
-	controlled.judge().conclude(r, rule)
+	for _, leaf := range p.leaves() {
+		controlled.place(leaf.path, leaf.reading)
+	}
+	for _, judged := range controlled.judgments(rules) {
+		judged.conclude(r, judged.rule)
+	}
 }
 
 // includeFile reads the file name leads to on the parser's volume as one
@@ -912,10 +985,11 @@ func shellWord(s string) (word, rest string, closed bool) {
 // from unreadable. An absent file fails its own rule and leaves the directive
 // rules unchecked; an unreadable one is an error on all of them. Where the
 // platform defines the rule, each path component of the configuration and of
-// every file it includes is judged for who controls it; a
-// configuration not read to the end, or one sshd refuses, has its Include
-// lines followed for that alone, and may include files that were not seen, so
-// the rule does not pass on it. A configuration not read to the end is an
+// every file it includes is judged for who controls it; the Include lines
+// are followed for that before anything else, and a configuration not read
+// to the end, or one sshd refuses, may include files that were not seen, so
+// the rule does not pass on it. sshd is not asked whether it accepts a
+// configuration that includes a path off its own volume. A configuration not read to the end is an
 // error on every directive rule that did not fail: what was not read may set
 // a directive, in a Match block as well as outside one, so no rule holds on
 // the part that was read. Each directive finding carries where sshd listens,
@@ -928,9 +1002,9 @@ func shellWord(s string) (word, rest string, closed bool) {
 // and the configuration is judged as read.
 func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdPlatform, host sshdHost, listeners Listeners) {
 	directives := platform.directives()
-	all := append(platform.directives(), platform.pathControlled)
+	all := append(platform.directives(), platform.paths.keys()...)
 	p, main, err := openSSHDConfig(ctx, path, filepath.Dir(path))
-	defer func() { p.judgePaths(ctx, r, platform.pathControlled) }()
+	defer func() { p.judgePaths(ctx, r, platform.paths) }()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		r.observed(ruleSSHDNoConfig, evidence(finding.KindFile, path))
@@ -947,9 +1021,9 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 
 	release, releaseErr := host.release(ctx)
 	reading := readingOf(release, releaseErr)
-	verdict := host.accepts(ctx, path)
+	p.walkIncludes(main, reading)
+	verdict := p.accepted(ctx, host, path)
 	if verdict.refused != "" {
-		p.walkIncludes(main, reading)
 		r.inconclusive(finding.ResultUnknown,
 			"sshd refuses this configuration, so the server does not start with it: "+verdict.refused, all...)
 		return
@@ -962,9 +1036,6 @@ func checkSSHDConfig(ctx context.Context, r *report, path string, platform sshdP
 	}
 	p.emptyDirectory = platform.emptyDirectory
 	config, readErr := p.parse(ctx, main, path, reading)
-	if readErr != nil {
-		p.walkIncludes(main, reading)
-	}
 	j := &sshJudge{
 		r:        r,
 		config:   config,

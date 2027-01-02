@@ -246,7 +246,7 @@ func TestPAMPathControlled(t *testing.T) {
 	} {
 		freebsd := registry.OSContext{Platform: registry.PlatformUnix, Families: []registry.Distro{registry.DistroFreeBSD}}
 		r := &report{osCtx: freebsd, index: make(map[registry.FindingKey]int)}
-		judgePAMPaths(r, newOpenPAM(rootOwned(tc.fsys), freeBSDPAM, ownerOf), testControl())
+		judgePAMPaths(r, newOpenPAM(rootOwned(tc.fsys), freeBSDPAM, ownerOf), testControl(), onRoot())
 		at, concluded := r.index[rulePAMPaths]
 		if !concluded {
 			t.Fatalf("%s: %s was not concluded: %+v", name, rulePAMPaths, r.result.Conditions)

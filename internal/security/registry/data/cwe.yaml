@@ -67,6 +67,7 @@ weaknesses:
     abstraction: "Base"
     usage: "Allowed"
     parent: "CWE-642"
+    description: "One or more system settings or configuration elements can be externally controlled by a user."
   "CWE-20":
     name: "Improper Input Validation"
     abstraction: "Class"

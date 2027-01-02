@@ -6,9 +6,12 @@ package checker
 
 import (
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/papa0four/orkowatch/internal/mounttable"
 )
 
 // The mount table and filesystem list of an Ubuntu 22.04 host, read whole.
@@ -22,11 +25,18 @@ func ubuntuMounts(t *testing.T) []mount {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mounts, err := parseMountInfo(string(table), blockBacked(string(filesystems)))
-	if err != nil {
-		t.Fatal(err)
+	return judged(t, string(table), blockBacked(string(filesystems)))
+}
+
+// judged reads a mountinfo table and judges its mounts, with the types in
+// backed as those that need a block device.
+func judged(t *testing.T, table string, backed map[string]bool) []mount {
+	t.Helper()
+	entries, err := mounttable.Parse(table)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("read %d mounts, %v", len(entries), err)
 	}
-	return mounts
+	return judgeMounts(entries, backed)
 }
 
 // The plan for a whole host: every local and memory filesystem is walked
@@ -47,18 +57,6 @@ func TestPlanFromUbuntuMountTable(t *testing.T) {
 		"/run/lock",
 		"/run/user/1000",
 		"/snap",
-		"/usr/lib/modules/6.18.58.1-microsoft-standard-WSL2",
-		"/usr/lib/wsl/lib",
-		"/usr/src/linux-headers-6.18.58.1-microsoft-standard-WSL2",
-		"/var/lib/docker",
-	}
-	if !slices.Equal(plan.starts, wantStarts) {
-		t.Errorf("walked from:\n  %s\nwant:\n  %s", strings.Join(plan.starts, "\n  "), strings.Join(wantStarts, "\n  "))
-	}
-
-	// The snap images, which snapfuse serves there and root mounted for every
-	// account, are walked by another process.
-	wantApart := []string{
 		"/snap/bare/5",
 		"/snap/core22/2139",
 		"/snap/core22/2163",
@@ -67,9 +65,13 @@ func TestPlanFromUbuntuMountTable(t *testing.T) {
 		"/snap/snapd/27738",
 		"/snap/ubuntu-desktop-installer/1284",
 		"/snap/ubuntu-desktop-installer/1286",
+		"/usr/lib/modules/6.18.58.1-microsoft-standard-WSL2",
+		"/usr/lib/wsl/lib",
+		"/usr/src/linux-headers-6.18.58.1-microsoft-standard-WSL2",
+		"/var/lib/docker",
 	}
-	if !slices.Equal(plan.apart, wantApart) || plan.rootApart {
-		t.Errorf("walked apart (root %t):\n  %s\nwant:\n  %s", plan.rootApart, strings.Join(plan.apart, "\n  "), strings.Join(wantApart, "\n  "))
+	if !slices.Equal(plan.starts, wantStarts) {
+		t.Errorf("walked from:\n  %s\nwant:\n  %s", strings.Join(plan.starts, "\n  "), strings.Join(wantStarts, "\n  "))
 	}
 
 	wantLeft := []string{
@@ -98,64 +100,12 @@ func TestPlanFromUbuntuMountTable(t *testing.T) {
 	}
 }
 
-func TestParseMountInfoLine(t *testing.T) {
-	backed := map[string]bool{"ext4": true}
-	line, err := parseMountInfoLine(
-		`605 85 7:0 /sub\040dir /mnt/my\040disk rw,relatime shared:1 master:2 - ext4 /dev/loop0 rw`, backed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := mount{point: "/mnt/my disk", fstype: "ext4", shows: "/sub dir", fsid: 7 << 32, kind: mountLocal}
-	if line.mount != want || line.id != 605 || line.parent != 85 {
-		t.Errorf("parsed %+v, want mount %+v with id 605 and parent 85", line, want)
-	}
-
-	// No optional field at all, and a source the kernel wrote an escaped
-	// backslash into.
-	line, err = parseMountInfoLine(`134 85 0:69 / /mnt/c rw,noatime - 9p C:\134 rw`, backed)
-	if err != nil || line.point != "/mnt/c" || line.fstype != "9p" || line.kind != mountNetwork || line.fsid != 69 {
-		t.Errorf("parsed %+v, %v; want /mnt/c as a 9p network mount on device 0:69", line, err)
-	}
-
-	// White space the kernel leaves as it is belongs to the path.
-	for _, point := range []string{"/mnt/a\rb", "/mnt/c\u00a0d", "/mnt/e\vf"} {
-		line, err = parseMountInfoLine("611 85 0:88 / "+point+" rw,relatime - tmpfs none rw", backed)
-		if err != nil || line.point != point || line.fstype != "tmpfs" {
-			t.Errorf("parsed %+v, %v; want a tmpfs at %q", line, err, point)
-		}
-	}
-
-	for _, text := range []string{
-		`134 85 0:69 / /mnt/c rw,noatime`,
-		`134 85 0:69 / /mnt/c rw,noatime -`,
-		`x 85 0:69 / /mnt/c rw - 9p none rw`,
-		`134 y 0:69 / /mnt/c rw - 9p none rw`,
-		`134 85 069 / /mnt/c rw - 9p none rw`,
-		`134 85 a:b / /mnt/c rw - 9p none rw`,
-	} {
-		if _, err := parseMountInfoLine(text, backed); err == nil {
-			t.Errorf("%q was read as a mount", text)
-		}
-	}
-	if _, err := parseMountInfo("36 35 98:0 / / rw - ext4 /dev/root rw\nnot a mount\n", backed); err == nil {
-		t.Error("a table holding a line that is not a mount was read")
-	}
-}
-
-func TestUnescapeMountInfo(t *testing.T) {
-	for field, want := range map[string]string{
-		`/plain`:        "/plain",
-		`/a\040b`:       "/a b",
-		`/tab\011here`:  "/tab\there",
-		`/back\134`:     `/back\`,
-		`/trailing\`:    `/trailing\`,
-		`/short\04`:     `/short\04`,
-		`/not\9octal`:   `/not\9octal`,
-		`/two\040\040x`: "/two  x",
-	} {
-		if got := unescapeMountInfo(field); got != want {
-			t.Errorf("unescapeMountInfo(%q) = %q, want %q", field, got, want)
-		}
+// What a line says of a mount is what the mount is judged with.
+func TestJudgeMountFromItsLine(t *testing.T) {
+	got := judged(t, `605 85 7:0 /sub\040dir /mnt/my\040disk rw,relatime shared:1 master:2 - ext4 /dev/loop0 rw`, map[string]bool{"ext4": true})
+	want := []mount{{point: "/mnt/my disk", fstype: "ext4", shows: "/sub dir", source: "/dev/loop0", fsid: 7 << 32, kind: mountLocal}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("judged %+v, want %+v", got, want)
 	}
 }
 
@@ -180,11 +130,11 @@ func TestLinuxKind(t *testing.T) {
 		"9p":         mountNetwork,
 		"oddfs":      mountUnjudged,
 	} {
-		if got, served := linuxKind(fstype, "rw", backed); got != want || served {
-			t.Errorf("linuxKind(%q) = %d, served %t, want %d and not served", fstype, got, served, want)
+		if got := linuxKind(fstype, "rw", backed); got != want {
+			t.Errorf("linuxKind(%q) = %d, want %d", fstype, got, want)
 		}
 	}
-	if got, _ := linuxKind("btrfs", "rw", map[string]bool{}); got != mountUnjudged {
+	if got := linuxKind("btrfs", "rw", map[string]bool{}); got != mountUnjudged {
 		t.Errorf("btrfs on a kernel that does not list it = %d, want unjudged", got)
 	}
 }
@@ -236,21 +186,16 @@ func TestLinuxKindOfFUSE(t *testing.T) {
 		{"fuse.snapfuse", "", mountFUSE},
 	}
 	for _, tt := range tests {
-		if got, served := linuxKind(tt.fstype, tt.options, backed); got != tt.want || !served {
-			t.Errorf("linuxKind(%q, %q) = %d, served %t, want %d and served", tt.fstype, tt.options, got, served, tt.want)
+		if got := linuxKind(tt.fstype, tt.options, backed); got != tt.want {
+			t.Errorf("linuxKind(%q, %q) = %d, want %d", tt.fstype, tt.options, got, tt.want)
 		}
 	}
 
-	line, err := parseMountInfoLine(
-		`227 143 0:72 / /snap/bare/5 ro,nodev,relatime shared:55 - fuse.snapfuse snapfuse ro,user_id=0,group_id=0,allow_other`, backed)
-	if err != nil || line.kind != mountLocal || !line.served {
-		t.Errorf("parsed %+v, %v; want a served local mount", line, err)
-	}
 	// The mount's own options, which say nosuid and not who mounted it, are
 	// not the filesystem's.
-	line, err = parseMountInfoLine(`873 535 0:88 / /run/user/1000/doc rw,user_id=0,allow_other - fuse.snapfuse snapfuse rw,user_id=1000,group_id=1000`, backed)
-	if err != nil || line.kind != mountPrivate {
-		t.Errorf("parsed %+v, %v; want a mount kept to its account", line, err)
+	m := judged(t, `873 535 0:88 / /run/user/1000/doc rw,user_id=0,allow_other - fuse.snapfuse snapfuse rw,user_id=1000,group_id=1000`, backed)[0]
+	if m.kind != mountPrivate {
+		t.Errorf("judged %+v, want a mount kept to its account", m)
 	}
 }
 
@@ -267,10 +212,7 @@ func TestHiddenMounts(t *testing.T) {
 		`7 1 8:2 / /srv/data rw - ext4 /dev/sda2 rw`,
 		`8 1 8:3 / /srv/database rw - ext4 /dev/sda3 rw`,
 	}, "\n")
-	mounts, err := parseMountInfo(table, map[string]bool{"ext4": true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mounts := judged(t, table, map[string]bool{"ext4": true})
 
 	var hidden []string
 	for _, m := range mounts {
@@ -296,5 +238,69 @@ func TestReadMountsOnThisHost(t *testing.T) {
 	}
 	if !slices.ContainsFunc(mounts, func(m mount) bool { return m.point == "/" && !m.hidden }) {
 		t.Errorf("no mount at / among %d mounts", len(mounts))
+	}
+}
+
+// What was mounted, which machine answers, and what is stated of the
+// connection, from lines the kernel wrote on Debian 13 (6.12) with the
+// addresses and names replaced. Only options that bear on the connection are
+// kept: a Ceph and an SMB line name the account.
+func TestNetworkMountsSayTheirServer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		line, source, protection string
+		serves                   mountServer
+	}{
+		"nfs": {
+			`61 30 0:50 / /mnt/n rw,relatime - nfs4 192.0.2.1:/srv/x\040y rw,vers=4.2,rsize=1048576,hard,proto=tcp,sec=sys,clientaddr=192.0.2.2,local_lock=none,addr=192.0.2.1`,
+			"192.0.2.1:/srv/x y", "sec=sys", serverElsewhere,
+		},
+		"nfs over tls": {
+			`61 30 0:50 / /mnt/n rw - nfs4 192.0.2.1:/srv rw,proto=tcp,sec=krb5p,xprtsec=mtls,addr=192.0.2.1`,
+			"192.0.2.1:/srv", "sec=krb5p, xprtsec=mtls", serverElsewhere,
+		},
+		"smb that states nothing": {
+			`61 30 0:50 / /mnt/c rw - cifs //192.0.2.1/share rw,vers=3.1.1,cache=strict,username=alice,uid=0,addr=192.0.2.1`,
+			"//192.0.2.1/share", "", serverElsewhere,
+		},
+		"smb encrypted": {
+			`61 30 0:50 / /mnt/c rw - cifs //192.0.2.1/share rw,vers=3.1.1,sec=ntlmsspi,username=alice,seal`,
+			"//192.0.2.1/share", "sec=ntlmsspi, seal", serverElsewhere,
+		},
+		"ceph":               {`61 30 0:50 / /mnt/c rw - ceph alice@0a.fs=/ rw,name=alice,secret=<hidden>,acl`, "alice@0a.fs=/", "", serverElsewhere},
+		"sshfs":              {`61 30 0:50 / /mnt/s rw - fuse.sshfs alice@192.0.2.1:/srv rw,user_id=0,group_id=0,allow_other`, "alice@192.0.2.1:/srv", "", serverElsewhere},
+		"9p over tcp":        {`61 30 0:50 / /mnt/p rw - 9p 192.0.2.1 rw,access=user,trans=tcp,port=5640`, "192.0.2.1", "trans=tcp", serverElsewhere},
+		"9p from the host":   {`61 30 0:50 / /mnt/p rw - 9p share rw,access=client,trans=virtio`, "share", "trans=virtio", serverOwnHost},
+		"9p over a socket":   {`61 30 0:50 / /mnt/p rw - 9p share rw,trans=fd,rfd=5,wfd=5`, "share", "trans=fd", serverUnknown},
+		"9p that says none":  {`61 30 0:50 / /mnt/p rw - 9p share rw`, "share", "", serverUnknown},
+		"virtiofs":           {`61 30 0:50 / /mnt/v rw - virtiofs share rw`, "share", "", serverOwnHost},
+		"afs, an empty line": {`61 30 0:50 / /afs rw - afs #root.cell. rw`, "#root.cell.", "", serverElsewhere},
+	} {
+		m := judged(t, tc.line, nil)[0]
+		if m.kind != mountNetwork || m.source != tc.source || m.protection != tc.protection || m.serves != tc.serves {
+			t.Errorf("%s: %+v; want %q, %q, and server %d", name, m, tc.source, tc.protection, tc.serves)
+		}
+	}
+}
+
+// The directories an overlay shows are read as the kernel writes them: a
+// colon in a name after a backslash, which is itself escaped, two before a
+// layer of data alone, each in an option of its own, and a comma escaped.
+// One named by no whole path is not known, but for the root's.
+func TestOverlayLayers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		point, options string
+		want           []string
+		unread         bool
+	}{
+		"each of a list":   {"/etc", "rw,lowerdir=/a:/b::/c,upperdir=/u,workdir=/w", []string{"/a", "/b", "/c", "/u"}, false},
+		"a colon in one":   {"/etc", `ro,lowerdir=/a\134:b:/c\040d\054e`, []string{"/a:b", "/c d,e"}, false},
+		"one to an option": {"/etc", `rw,lowerdir+=/a:b,lowerdir+=/c,datadir+=/d`, []string{"/a:b", "/c", "/d"}, false},
+		"not a whole path": {"/etc", "ro,lowerdir=/a:b", []string{"/a"}, true},
+		"so at the root":   {"/", "ro,lowerdir=l/A:l/B,upperdir=/var/u", []string{"/var/u"}, false},
+	} {
+		layers, unread := overlayLayers(tc.point, tc.options)
+		if !slices.Equal(layers, tc.want) || (unread != "") != tc.unread {
+			t.Errorf("%s: %q, %q; want %q", name, layers, unread, tc.want)
+		}
 	}
 }

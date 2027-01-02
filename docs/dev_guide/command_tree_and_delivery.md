@@ -27,7 +27,7 @@ notices` prints, in [Notices](notices.md).
 | | `network_test.go` | The test that holds every network connection to one package |
 | | `notices_test.go` | The test that holds the notices to what is linked, which [Notices](notices.md) describes |
 | `cmd/commands` | `doc.go` | The package's comment |
-| | `root.go` | `newRootCmd`, where every command is attached, `Execute`, and `reportError` |
+| | `root.go` | `newRootCmd`, where every command is attached, `Execute`, `runRoot`, and `reportError` |
 | | `all.go` | `owatch all`: `allCmd`, `inventoryModules`, the run, `ScanResult`, the projection `allResult`, `allReport`, and the text |
 | | `inventory.go` | `standaloneModule`, `newInventoryCmd`, and `newModuleCmd`, which build a command that runs one module |
 | | `osinfo.go`, `software.go`, `listeners.go` | The help of each such command |
@@ -35,7 +35,6 @@ notices` prints, in [Notices](notices.md).
 | | `data.go`, `data_refresh.go` | `owatch data` and its four subcommands, over `dataCmd` |
 | | `refresh_browser.go` | The refresh behind `r`, which [Rendering and the results browser](rendering_and_the_results_browser.md) describes |
 | | `version.go`, `notices.go` | `Version` and `owatch version`, and `owatch notices` |
-| | `platform_unix.go`, `platform_windows.go` | `platformCommands`: on Unix the hidden `scan-apart`, which the permissions scan runs owatch as, and none on Windows |
 | `cmd/commands/cliargs` | `cliargs.go` | `NameList`, `Rejoin`, `Timeout`, `None`, `One`, `Parent`, and `PointToHelp` |
 | `cmd/commands/delivery` | `delivery.go` | `Report`, `Browsable`, `Flags` with `Bind`, `Resolve`, and `Deliver`, `Render`, `Encode`, and `Browse` |
 | | `format.go` | `Format`, the table `formats`, and what derives from it |
@@ -56,9 +55,11 @@ that names none is refused with the names near it. `helpLayout` has every comman
 give its usage, examples, and flags before its details. Cobra adds `help` and `completion`, and `owatch --version`, or
 `-V`, prints what `owatch version` does.
 
-`Execute` is the binary's one exit. It passes the command line through `cliargs.Rejoin`,
-runs the tree, and on an error writes it to standard error through `reportError` and
-exits 1. An error may quote a file, a server, or the host, so `reportError` writes it
+`Execute` is the binary's one exit. It hands `runRoot` to `worker.Run`, which runs it in
+this process, or in a second one where a mounted filesystem could keep this one from
+exiting ([Host access](host_access.md#internalworker)). `runRoot` passes the command line
+through `cliargs.Rejoin`, runs the tree, and on an error writes it to standard error through
+`reportError` and returns 1. An error may quote a file, a server, or the host, so `reportError` writes it
 through `render.HostLines`.
 
 `Version` is `dev` unless the build sets it with `-ldflags`, as the Makefile's `build`
@@ -277,7 +278,7 @@ command validates them, asks its questions on standard error, and collects into 
 `ScanResult`, or for `owatch audit` an `audit.Result`. It wraps that in its report and
 calls `Flags.Deliver` with the mask of what ran, which names a report file. Delivery
 renders the projection or the text and opens the browser, prints, or writes. An error on
-the way returns through cobra to `Execute`, which writes it and exits 1.
+the way returns through cobra to `runRoot`, which writes it and returns the status 1.
 
 ## Extending it
 

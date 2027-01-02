@@ -50,7 +50,7 @@ func TestFreeBSDKindFromKernelFlags(t *testing.T) {
 		"nullfs":  mountAlias,
 		"oddfs":   mountUnjudged,
 	} {
-		if got := freebsdKind(fstype, flags); got != want {
+		if got := freebsdKind(fstype, rootUID, flags); got != want {
 			t.Errorf("freebsdKind(%q) = %d, want %d", fstype, got, want)
 		}
 	}
@@ -87,6 +87,45 @@ func TestReadMountsOnThisHost(t *testing.T) {
 	for _, m := range mounts {
 		if m.kind == mountUnjudged {
 			t.Errorf("%s (%s) is unjudged", m.point, m.fstype)
+		}
+	}
+}
+
+// sshfs is a type of its own that the kernel's table does not list, and is
+// believed only of a mount root made.
+func TestFreeBSDSSHFS(t *testing.T) {
+	if got := freebsdKind(sshfsType, rootUID, nil); got != mountNetwork {
+		t.Errorf("mounted by root: %d, want a network mount", got)
+	}
+	if got := freebsdKind(sshfsType, aliceUID, nil); got != mountUnjudged {
+		t.Errorf("mounted by another account: %d, want no judgment", got)
+	}
+}
+
+// A union shows the directory it names and the one it covers.
+func TestAliasLayers(t *testing.T) {
+	for source, want := range map[string][]string{"/src": {"/src"}, "<above>:/src": {"/src", "/at"}, "<below>:/src": {"/src", "/at"}} {
+		fstype := "nullfs"
+		if len(want) > 1 {
+			fstype = unionType
+		}
+		if got := aliasLayers(mount{point: "/at", fstype: fstype, source: source}); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", source, got, want)
+		}
+	}
+}
+
+// A network mount is hidden by a mount made later at its place or above it,
+// and by none made before it or beneath it.
+func TestHideCoveredNetworks(t *testing.T) {
+	mounts := []mount{
+		{point: "/a", kind: mountLocal}, {point: "/a/n", kind: mountNetwork}, {point: "/b/n", kind: mountNetwork},
+		{point: "/c", kind: mountNetwork}, {point: "/b", kind: mountLocal}, {point: "/c/under", kind: mountLocal},
+	}
+	hideCoveredNetworks(mounts)
+	for _, m := range mounts {
+		if m.hidden != (m.point == "/b/n") {
+			t.Errorf("%s hidden %v", m.point, m.hidden)
 		}
 	}
 }

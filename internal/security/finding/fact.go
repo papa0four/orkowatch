@@ -29,6 +29,7 @@ const (
 	KindListening EvidenceKind = "listening"
 	KindNSSEntry  EvidenceKind = "nss-database"
 	KindPAMRule   EvidenceKind = "pam-rule"
+	KindMount     EvidenceKind = "mount"
 )
 
 // The fact names checkers record. The registry's rules read facts by these
@@ -63,6 +64,9 @@ const (
 	FactVersion          FactName = "version"
 	FactGroup            FactName = "group"
 	FactGrant            FactName = "grant"
+	FactFilesystem       FactName = "filesystem"
+	FactServer           FactName = "server"
+	FactProtection       FactName = "protection"
 
 	// The ports of an interface that the host's firewall lets new
 	// connections in at, as ranges, for each protocol and version of IP, and
@@ -111,7 +115,7 @@ var (
 	evidenceKinds = []EvidenceKind{
 		KindFile, KindAccount, KindDirective, KindManager, KindProfile, KindInterface,
 		KindService, KindACL, KindShare, KindSetting, KindListening,
-		KindNSSEntry, KindPAMRule,
+		KindNSSEntry, KindPAMRule, KindMount,
 	}
 
 	// factValues is every fact name a checker records, with the values it can
@@ -147,6 +151,9 @@ var (
 		FactVersion:          nil,
 		FactGroup:            nil,
 		FactGrant:            nil,
+		FactFilesystem:       nil,
+		FactServer:           nil,
+		FactProtection:       nil,
 		FactTCP4:             nil,
 		FactTCP6:             nil,
 		FactUDP4:             nil,

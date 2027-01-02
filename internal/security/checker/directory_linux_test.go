@@ -7,6 +7,7 @@ package checker
 import (
 	"context"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -134,21 +135,28 @@ var bySSSD = owned{uid: sssdUID, gid: sssdUID}
 // fsys, judged as checkDirectoryClients judges them.
 func clientPaths(t *testing.T, fsys fs.ReadLinkFS) (nslcd, sssd finding.Condition) {
 	t.Helper()
+	got := clientPathsOn(t, fsys, onRoot())
+	return got[ruleNslcdPaths], got[ruleSSSDPaths]
+}
+
+// clientPathsOn is what every path rule concluded on fsys with the mounts.
+func clientPathsOn(t *testing.T, fsys fs.ReadLinkFS, mounts mountTable) map[registry.FindingKey]finding.Condition {
+	t.Helper()
 	linux := registry.OSContext{Platform: registry.PlatformLinux, Families: []registry.Distro{registry.DistroGeneric}}
 	r := &report{osCtx: linux, index: make(map[registry.FindingKey]int)}
 	control := testControl()
 	nslcdConf, nslcdErr := readNslcdConfig(fsys)
-	recordClientPaths(r, ruleNslcdPaths, nslcdConf.walked, nslcdErr, nslcdAbsent, control)
+	recordClientPaths(r, nslcdPathRules, nslcdConf.walked, nslcdErr, nslcdAbsent, control, mounts)
 	sssdConf, sssdErr := readSSSDConfig(fsys)
 	control.service = sssdOwner(fsys)
-	recordClientPaths(r, ruleSSSDPaths, sssdConf.walked, sssdErr, sssdAbsent, control)
+	recordClientPaths(r, sssdPathRules, sssdConf.walked, sssdErr, sssdAbsent, control, mounts)
 	got := conditions(r)
-	for _, rule := range []registry.FindingKey{ruleNslcdPaths, ruleSSSDPaths} {
+	for _, rule := range append(nslcdPathRules.keys(), sssdPathRules.keys()...) {
 		if _, concluded := got[rule]; !concluded {
 			t.Fatalf("%s was not concluded: %+v", rule, got)
 		}
 	}
-	return got[ruleNslcdPaths], got[ruleSSSDPaths]
+	return got
 }
 
 // subjects are the components a condition names, in order.
@@ -198,6 +206,55 @@ func TestNslcdConfigPathControlled(t *testing.T) {
 		got, _ := clientPaths(t, tc.fsys)
 		if got.Result != tc.want || !slices.Equal(subjects(got), tc.subjects) || !strings.Contains(got.Reason, tc.reason) {
 			t.Errorf("%s: %s %q naming %q, want %s %q naming %q", name, got.Result, got.Reason, subjects(got), tc.want, tc.reason, tc.subjects)
+		}
+	}
+}
+
+// The network rule of a client whose configuration is absent says nothing of
+// the mounts /etc is on, and names any other its path leads to: a link to
+// nothing on one, and a directory SSSD reads a snippet from at its next start.
+// Where the configuration is there, the mount /etc is on is named too.
+func TestClientPathsOnANetworkMount(t *testing.T) {
+	present := fstest.MapFS{nslcdConfFile: rootFile(), sssdConfFile: {Data: []byte("[sssd]\n"), Mode: 0o600, Sys: byRoot}}
+	absent := fstest.MapFS{"etc/passwd": rootFile(), sssdSnippetDir: rootDir(), "net": rootDir()}
+	with := func(name string, file *fstest.MapFile) fstest.MapFS {
+		files := maps.Clone(absent)
+		files[name] = file
+		return files
+	}
+	snippets := "/" + sssdSnippetDir
+	rootOn := func(after ...mount) mountTable {
+		return func() ([]mount, bool, error) { return append([]mount{share("/")}, after...), true, nil }
+	}
+	type outcome struct {
+		result finding.Result
+		at     string
+	}
+	unchecked := outcome{finding.ResultNotChecked, ""}
+	for name, tc := range map[string]struct {
+		files       fstest.MapFS
+		unseen      string
+		mounts      mountTable
+		nslcd, sssd outcome
+	}{
+		"present, the root on it":          {files: present, mounts: rootOn(), nslcd: outcome{finding.ResultFail, "/"}, sssd: outcome{finding.ResultFail, "/"}},
+		"absent, the root on it":           {files: absent, mounts: rootOn(), nslcd: unchecked, sssd: unchecked},
+		"absent, /etc on it":               {files: absent, mounts: onRoot(share("/etc")), nslcd: unchecked, sssd: unchecked},
+		"absent, the root on it, not /etc": {files: absent, mounts: rootOn(local("/etc", "/", fsDisk)), nslcd: unchecked, sssd: unchecked},
+		"absent, /etc on a type not known": {files: absent, mounts: onRoot(other("/etc", "oddfs", mountUnjudged)), nslcd: unchecked, sssd: unchecked},
+		"absent, an empty conf.d on it":    {files: absent, mounts: onRoot(share(snippets)), nslcd: unchecked, sssd: outcome{finding.ResultFail, snippets}},
+		"absent, and both on it":           {files: absent, mounts: rootOn(share(snippets)), nslcd: unchecked, sssd: outcome{finding.ResultFail, snippets}},
+		"absent, the directory on it":      {files: absent, mounts: onRoot(share("/" + sssdConfDir)), nslcd: unchecked, sssd: outcome{finding.ResultFail, "/" + sssdConfDir}},
+		"nslcd.conf a link to nothing":     {files: with(nslcdConfFile, ownedLink("/net/gone", byRoot)), mounts: onRoot(share("/net")), nslcd: outcome{finding.ResultFail, "/net"}, sssd: unchecked},
+		"sssd.conf a link to nothing":      {files: with(sssdConfFile, ownedLink("/net/gone", byRoot)), mounts: onRoot(share("/net")), nslcd: unchecked, sssd: outcome{finding.ResultFail, "/net"}},
+		"a snippet a link to nothing":      {files: with(sssdSnippetDir+"/a.conf", ownedLink("/net/gone", byRoot)), mounts: onRoot(share("/net")), nslcd: unchecked, sssd: outcome{finding.ResultFail, "/net"}},
+		"conf.d on a silent server":        {files: absent, unseen: sssdSnippetDir, mounts: onRoot(share(snippets)), nslcd: unchecked, sssd: outcome{finding.ResultFail, snippets}},
+	} {
+		got := clientPathsOn(t, refusing{MapFS: rootOwned(tc.files), unseen: tc.unseen}, tc.mounts)
+		for rule, want := range map[registry.FindingKey]outcome{nslcdPathRules.network: tc.nslcd, sssdPathRules.network: tc.sssd} {
+			if c := got[rule]; c.Result != want.result || strings.Join(subjects(c), ", ") != want.at {
+				t.Errorf("%s: %s is %s (%s) at %q, want %s at %q", name, rule, c.Result, c.Reason, subjects(c), want.result, want.at)
+			}
 		}
 	}
 }

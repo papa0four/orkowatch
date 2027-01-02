@@ -16,8 +16,6 @@ import (
 	"strings"
 
 	"golang.org/x/sys/windows"
-
-	"github.com/papa0four/orkowatch/internal/fspath"
 )
 
 type (
@@ -327,18 +325,6 @@ func (p *volumePlanner) tops(system string) {
 			p.walk(m, m.point)
 		}
 	}
-}
-
-// mountOver is the mount a path lies on, the deepest that holds it, and one of
-// no known kind where none does.
-func mountOver(mounts []mount, path string) mount {
-	var over mount
-	for _, m := range mounts {
-		if fspath.Within(path, m.point) && len(m.point) >= len(over.point) {
-			over = m
-		}
-	}
-	return over
 }
 
 // reportOpen picks, of the volumes left for keeping no access control lists,

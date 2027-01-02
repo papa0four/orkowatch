@@ -81,6 +81,9 @@ var (
 // make links, which a policy can give it.
 const fileCanLeadOn = true
 
+// servedMount is what a mount another machine serves is called in evidence.
+const servedMount = "network share"
+
 // hostPathControl judges by the host's own access control lists.
 func hostPathControl(ctx context.Context) aclControl { return aclControl{ctx: ctx} }
 

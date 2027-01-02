@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	winreg "golang.org/x/sys/windows/registry"
+	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/papa0four/orkowatch/internal/hostcmd"
 	"github.com/papa0four/orkowatch/internal/security/finding"
@@ -57,7 +58,7 @@ func NewSSHChecker(osCtx registry.OSContext, listeners ListenersFunc) *WindowsSS
 func (s *WindowsSSHChecker) Check(ctx context.Context) finding.AuditResult {
 	r := newReport(s.checkIdentity)
 	platform := sshdPlatformFor(s.osCtx)
-	configured := append(platform.directives(), ruleSSHDNoConfig, platform.pathControlled)
+	configured := slices.Concat(platform.directives(), []registry.FindingKey{ruleSSHDNoConfig}, platform.paths.keys())
 	server := append(configured[:len(configured):len(configured)], ruleSSHDNotRunning)
 
 	present, err := s.reportSSHDPresence(r)
@@ -214,30 +215,54 @@ var serviceStates = map[uint32]string{
 }
 
 // serviceState is the state the service manager reports the service name in,
-// or not registered where no service of that name is. It asks with the least
-// access each step needs, which any account holds.
+// or not registered where no service of that name is.
 func serviceState(name string) (state string, registered bool, err error) {
+	registered, err = withService(name, windows.SERVICE_QUERY_STATUS, func(service windows.Handle) error {
+		var status windows.SERVICE_STATUS
+		if err := windows.QueryServiceStatus(service, &status); err != nil {
+			return fmt.Errorf("the %s service's state: %w", name, err)
+		}
+		var known bool
+		if state, known = serviceStates[status.CurrentState]; !known {
+			state = fmt.Sprintf("unknown (%d)", status.CurrentState)
+		}
+		return nil
+	})
+	return state, registered, err
+}
+
+// serviceAccount is the account the service name is set to run as, which a
+// service that is not registered has none of. Windows gives it to an
+// administrator and to an account logged on at the host.
+func serviceAccount(name string) (account string, err error) {
+	_, err = withService(name, windows.SERVICE_QUERY_CONFIG, func(service windows.Handle) error {
+		config, err := (&mgr.Service{Name: name, Handle: service}).Config()
+		if err != nil {
+			return fmt.Errorf("the %s service's configuration: %w", name, err)
+		}
+		account = config.ServiceStartName
+		return nil
+	})
+	return account, err
+}
+
+// withService hands read the service name, opened with access and no more,
+// and reports whether a service of that name is registered.
+func withService(name string, access uint32, read func(service windows.Handle) error) (registered bool, err error) {
 	manager, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {
-		return "", false, fmt.Errorf("the service manager: %w", err)
+		return false, fmt.Errorf("the service manager: %w", err)
 	}
 	defer windows.CloseServiceHandle(manager) //nolint:errcheck // a handle opened to read; its close error changes nothing read
 
-	service, err := windows.OpenService(manager, windows.StringToUTF16Ptr(name), windows.SERVICE_QUERY_STATUS)
+	service, err := windows.OpenService(manager, windows.StringToUTF16Ptr(name), access)
 	switch {
 	case errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST):
-		return "", false, nil
+		return false, nil
 	case err != nil:
-		return "", false, fmt.Errorf("the %s service: %w", name, err)
+		return false, fmt.Errorf("the %s service: %w", name, err)
 	}
 	defer windows.CloseServiceHandle(service) //nolint:errcheck // a handle opened to read; its close error changes nothing read
 
-	var status windows.SERVICE_STATUS
-	if err := windows.QueryServiceStatus(service, &status); err != nil {
-		return "", true, fmt.Errorf("the %s service's state: %w", name, err)
-	}
-	if state, ok := serviceStates[status.CurrentState]; ok {
-		return state, true, nil
-	}
-	return fmt.Sprintf("unknown (%d)", status.CurrentState), true, nil
+	return true, read(service)
 }
